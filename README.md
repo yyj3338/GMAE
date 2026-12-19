@@ -31,9 +31,28 @@ godot --path . res://scenes/main.tscn
 godot --headless --path . res://tests/core/run_core_tests.tscn
 godot --headless --path . res://tests/world/run_world_tests.tscn
 godot --headless --path . res://tests/integration/run_integration_smoke.tscn
+godot --headless --path . res://tests/enemies/run_enemy_tests.tscn
+godot --headless --path . res://tests/mission/run_mission_tests.tscn
+godot --headless --path . res://tests/net/run_net_tests.tscn
+godot --headless --path . res://tests/ui/run_ui_tests.tscn
 ```
 
 成功退出码 0；失败会打印原因并 `get_tree().quit(1)`。
+
+### 当前测试状态（分支 `work/part1-world-core`，四路已合入）
+
+| 套件 | 结果 |
+| --- | --- |
+| `tests/core` | 全部通过 |
+| `tests/world` | 全部通过（构建约 1.3 s，108 区块） |
+| `tests/integration` | 全部通过 |
+| `tests/enemies` | 177 passed / 0 failed |
+| `tests/mission` | 93 passed / 0 failed |
+| `tests/net` | 116 checks PASS |
+| `tests/ui` | 233 checks 中 2 项失败（headless 下 1080p 布局断言不生效，见“已知限制”） |
+
+> 首次运行新代码前先执行 `godot --headless --path . --import` 注册 class_name。
+> 输出请重定向到文件再读（管道缓冲会吞输出）；编译失败时 Godot 不自动退出，需加超时/杀进程。
 
 ## 四路分工
 
@@ -72,7 +91,7 @@ Game="*res://src/core/game.gd"
 
 ## 如何主机 / 加入
 
-> 第 4 路联机骨架合入后可用；以下为契约约定的流程。
+> 第 4 路联机骨架已合入，以下为当前实现的流程。
 
 1. **主机**：主菜单选择“创建房间”，填写对外地址（公网 IP/域名，留空自动取局域网 IPv4），
    默认端口 `7777`，生成房间码。
@@ -96,8 +115,12 @@ Game="*res://src/core/game.gd"
 
 ## 已知限制（当前分支状态）
 
-- 第 2/3/4 路模块尚未合入，`Main` 在对应阶段会显示占位提示，不崩溃。
-- `src/net/net_service.gd` 尚未实现，`Game.net` 当前为 `null`，游戏以离线单人模式运行。
+- 第 2/3/4 路模块已合入 `work/part1-world-core`；`Main` 在对应阶段装载真实模块，
+  缺失时显示占位提示，不崩溃。
+- `src/net/net_service.gd` 已实现，`Game._ready()` 自动挂载为 `Game.net`；离线单机走同一套流程。
+- `tests/ui` 有 2 项 headless 失败：1080p 布局断言在 headless 下不生效
+  （`get_window().size=1920×1080` 在 headless 不改变视口，实际 1280×720）。属测试环境限制，
+  非功能缺陷，待第 4 路负责人适配。
 - 本切片不做 PvP、剧情战役、多张地图、长期养成、自由建造/挖掘、逐方块拼机甲、载具、
   步行出舱、第三人称、手柄/移动平台、Steam、外部美术/音频素材。
 - 无中途加入、无重生、无专用服务器、无匹配/中继/NAT 穿透/主机迁移。

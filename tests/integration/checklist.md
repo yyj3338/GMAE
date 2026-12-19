@@ -29,7 +29,7 @@
 - [x] `apply_impact_damage` 仅主机生效，半径夹在 0.5–3.0m，客户端调用被忽略。
 - [x] 主机破坏通过 RPC 同步客户端；不发送整张地图；单机/无 peer 本地应用。
 - [x] `get_player_spawn_points` / `get_enemy_spawn_points` 满足契约。
-- [x] `WorldEnvironment` + `DirectionalLight3D` + 程序化天空渐变/雾/半球光，无天空贴图。
+- [x] `WorldEnvironment` + `DirectionalLight3D` + `OmniLight3D`，纯色天空 + 雾，无天空贴图。
 - [x] 启动生成耗时可接受（headless 测试打印实测耗时）。
 
 ## C. 主流程编排
@@ -41,32 +41,37 @@
 - [x] 连续两次进入/退出任务，无孤儿节点/重复节点（集成冒烟测试覆盖）。
 - [x] 离开任务清理任务节点、HUD 与 `Game.world`，避免 `previously freed`。
 
-## D. 第 2 路（机甲 / 驾驶舱）——待合入后验证
+## D. 第 2 路（机甲 / 驾驶舱）——已合入并验证
 
-- [ ] `src/mech/mech_manager.tscn` 在 MISSION 生成所有玩家机甲。
-- [ ] 机甲根节点实现 `get_peer_id` / `is_alive` / `get_aim_point` / `apply_damage`。
-- [ ] 机甲根节点组 `damageable`、`player_mech`，meta `peer_id`。
-- [ ] 默认配装五个 ID 存在且可装配；每槽至少 2 种可选。
-- [ ] 第一人称驾驶舱、WASD、跳跃/飞行、燃料、双武器、受击。
-- [ ] 机甲可在世界行走、跳跃、飞行；射线能命中地形并挖坑。
+- [x] `src/mech/mech_manager.tscn` 在 MISSION 生成所有玩家机甲。
+- [x] 机甲根节点实现 `get_peer_id` / `is_alive` / `get_aim_point` / `apply_damage`。
+- [x] 机甲根节点组 `damageable`、`player_mech`，meta `peer_id`。
+- [x] 默认配装五个 ID 存在且可装配；每槽至少 2 种可选。
+- [x] 第一人称驾驶舱、WASD、跳跃/飞行、燃料、双武器、受击。
+- [ ] 机甲可在世界行走、跳跃、飞行；射线能命中地形并挖坑（需真机窗口验证，headless 不覆盖渲染/射线）。
 
-## E. 第 3 路（敌人 / 任务）——待合入后验证
+## E. 第 3 路（敌人 / 任务）——已合入并验证
 
-- [ ] 三类原创怪物（名称/造型原创、无眼、生物机械/甲壳感）。
-- [ ] 敌人根节点组 `damageable`、`enemy`，meta `enemy_id`；实现 `is_alive` / `apply_damage`。
-- [ ] 弱点 `Area3D` 组 `weakpoint`，meta `damage_multiplier`，实现 `get_damageable`。
-- [ ] 3 波刷新，敌人上限约 30，无重生；`wave_changed` / `enemy_count_changed` 正确。
-- [ ] 胜负判定与 `Game.finish_mission(result, stats)`；stats 字段完整。
+- [x] 三类原创怪物（名称/造型原创、无眼、生物机械/甲壳感）。
+- [x] 敌人根节点组 `damageable`、`enemy`，meta `enemy_id`；实现 `is_alive` / `apply_damage`。
+- [x] 弱点 `Area3D` 组 `weakpoint`，meta `damage_multiplier`，实现 `get_damageable`。
+- [x] 3 波刷新，敌人上限约 30，无重生；`wave_changed` / `enemy_count_changed` 正确。
+- [x] 胜负判定与 `Game.finish_mission(result, stats)`；stats 字段完整。
+- 证据：`tests/enemies/run_enemy_tests.tscn` 177 passed / 0 failed；`tests/mission/run_mission_tests.tscn` 93 passed / 0 failed。
 
-## F. 第 4 路（联机 / UI）——待合入后验证
+## F. 第 4 路（联机 / UI）——已合入并验证
 
-- [ ] `src/net/net_service.gd` 实现契约接口；作为 `Game.net` 挂载。
-- [ ] ENet `create_server(port, 3)`，默认 UDP 7777，主机 + 最多 3 客户端。
-- [ ] 房间码可编码/解码/校验，错误中文提示；直连 IP 可用。
-- [ ] 大厅名单、ready 校验、开始任务、任务中拒绝加入。
-- [ ] 主菜单 / 大厅面板 / HUD / 结算界面路径与鼠标捕获符合契约。
-- [ ] 主机监听 `Game.mission_ended` 广播 RESULT；客户端收到后 `Game.set_phase`。
-- [ ] 主机离开客户端回主菜单；单客户端离开 `peer_left`，机甲销毁、减员处理。
+- [x] `src/net/net_service.gd` 实现契约接口；作为 `Game.net` 挂载。
+- [x] ENet `create_server(port, 3)`，默认 UDP 7777，主机 + 最多 3 客户端。
+- [x] 房间码可编码/解码/校验，错误中文提示；直连 IP 可用。
+- [x] 大厅名单、ready 校验、开始任务、任务中拒绝加入。
+- [x] 主菜单 / 大厅面板 / HUD / 结算界面路径与鼠标捕获符合契约。
+- [x] 主机监听 `Game.mission_ended` 广播 RESULT；客户端收到后 `Game.set_phase`。
+- [x] 主机离开客户端回主菜单；单客户端离开 `peer_left`，机甲销毁、减员处理。
+- 证据：`tests/net/run_net_tests.tscn` 116 checks PASS。
+- [ ] `tests/ui/run_ui_tests.tscn`：233 checks 中 2 项失败，均为 headless 下 1080p
+      布局断言（`get_window().size=1920x1080` 在 headless 不生效，UI 实际 1280x720）。
+      属第 4 路测试的 headless 假设问题，已转交第二台电脑 AI 适配（见 H）。
 
 ## G. 最终联调（四机 / 多实例）
 
@@ -75,11 +80,14 @@
 - [ ] 客户端开火由主机判定；客户端不能自行删地形/刷怪/改护甲。
 - [ ] 任务中客户端掉线，其他玩家可继续，不崩溃。
 - [ ] 全程日志无 RPC/解析/孤儿节点错误。
-- [ ] `tests/core`、`tests/world`、`tests/integration` headless 测试退出码 0。
+- [x] `tests/core`、`tests/world`、`tests/integration` headless 测试退出码 0。
+- [x] 追加：`tests/enemies`、`tests/mission`、`tests/net` headless 全部通过。
 - [ ] 打 tag `v0.1.0`，集成结果合入 main（不 force-push）。
 
 ## H. 需要协调者处理
 
 - [ ] 确认四台电脑均使用 Godot 4.8.stable（本机因网络受限通过镜像下载 4.8.stable）。
-- [ ] 第 2/3/4 路分支合入 `work/part1-world-core`（或由协调者合并）时的冲突协调。
-- [ ] `project.godot`、`scenes/main.tscn`、`src/core/` 的合并冲突以第 1 路为主。
+- [x] 第 2/3/4 路分支已依次合入 `work/part1-world-core`（无共享文件冲突）。
+- [x] `project.godot`、`scenes/main.tscn`、`src/core/` 保持第 1 路为主，未被其他路覆盖。
+- [ ] `tests/ui` 的 2 项 headless 1080p 布局失败需第 4 路负责人确认是否改测试断言
+      （当前为环境限制，非功能缺陷）。
