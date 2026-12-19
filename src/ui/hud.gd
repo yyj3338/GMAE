@@ -13,7 +13,8 @@ const NOTICE_FADE_TIME := 0.5
 const HINT_HOLD_TIME := 6.0
 const HINT_FADE_TIME := 0.8
 const MAX_DAMAGE_MARKS := 6
-const NOTICE_REPLAY_WINDOW_MS := 3000
+## HUD 挂载晚于初始 mission_notice 时的补显时间窗（毫秒）；超过则不再补显旧通知。
+const NOTICE_REPLAY_WINDOW_MS := 6000
 
 const HINT_TEXT := "WASD 移动 · Space 跳跃/上升 · F 切换飞行 · Ctrl 下降 · Shift 加速\n鼠标左键 右臂开火 · 鼠标右键 左臂开火 · R 装填 · Esc 暂停"
 
