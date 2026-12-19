@@ -1,0 +1,13 @@
+{
+	"version": 1,
+	"start_delay": 3.0,
+	"wave_gap": 5.0,
+	"spawn_interval": 0.45,
+	"max_concurrent": 30,
+	"waves": [
+		{"scuttler": 8},
+		{"carapace": 2, "scuttler": 6},
+		{"colossus": 1, "scuttler": 4}
+	],
+	"per_extra_player_scuttlers": [2, 1, 1]
+}
