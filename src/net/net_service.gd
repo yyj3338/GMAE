@@ -133,6 +133,9 @@ func host_game(profile: Dictionary = {}, port: int = DEFAULT_PORT, advertised_ad
 	var adv := advertised_address.strip_edges()
 	if adv != "" and not _is_valid_address(adv):
 		return _sync_error("对外地址格式无效（请填写 IPv4 地址或域名）", ERR_INVALID_PARAMETER)
+	# 先清理旧会话：上一位主机离开后 ENet peer 会延迟约 0.25s 关闭以便 flush，
+	# 若此时立刻重新建房，必须先把旧 peer 关掉，否则同一端口会被自己占住。
+	_begin_fresh_session()
 	var resolved := adv if adv != "" else _pick_lan_ipv4()
 	var code := encode_room_code(resolved, port)
 	if code == "":
@@ -142,7 +145,6 @@ func host_game(profile: Dictionary = {}, port: int = DEFAULT_PORT, advertised_ad
 	var err := peer.create_server(port, MAX_REMOTE_CLIENTS)
 	if err != OK:
 		return _sync_error("无法创建房间：端口 %d 可能已被占用、没有权限或被系统限制（%s）" % [port, error_string(err)], err)
-	_begin_fresh_session()
 	_local_profile = _sanitize_profile(profile)
 	_local_id = HOST_PEER_ID
 	_mode = Mode.HOST
@@ -923,7 +925,8 @@ func _sanitize_name(value) -> String:
 	var out := ""
 	for i in s.length():
 		var c := s.unicode_at(i)
-		if c >= 32 and c != 127:
+		# 去掉 C0(0–31)、DEL(127) 与 C1(128–159) 控制字符。
+		if c >= 32 and not (c >= 127 and c <= 159):
 			out += s.substr(i, 1)
 	out = out.strip_edges()
 	if out.length() > NAME_MAX_LEN:
