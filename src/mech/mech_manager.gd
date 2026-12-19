@@ -159,21 +159,9 @@ func _spawn_point_for(i: int) -> Vector3:
 	return Vector3(i * 5.0, 0.0, 0.0)
 
 
-## 发出 player_status_changed（契约字段）。
+## 发出 player_status_changed（契约字段，由 Mech 统一构建并发出）。
 func _emit_status(mech: Mech) -> void:
-	if not is_instance_valid(Game):
-		return
-	var status := {
-		"armor": mech.armor,
-		"armor_max": mech.armor_max,
-		"alive": mech.is_alive(),
-		"fuel": mech.fuel,
-		"fuel_max": mech.fuel_max,
-		"flying": mech.flying,
-		"left_weapon": mech.get_weapon_status("left"),
-		"right_weapon": mech.get_weapon_status("right"),
-	}
-	Game.player_status_changed.emit(mech.get_peer_id(), status)
+	mech.emit_player_status()
 
 
 ## 从玩家条目解析 peer id。

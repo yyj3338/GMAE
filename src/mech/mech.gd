@@ -316,6 +316,7 @@ func sync_weapon_state() -> void:
 			"reloading": bool(st.get("reloading", false)),
 		}
 	_apply_weapon_state(payload)
+	emit_player_status()
 	if multiplayer != null and multiplayer.has_multiplayer_peer() \
 		and multiplayer.get_peers().size() > 0:
 		rpc("apply_weapon_state_rpc", payload)
@@ -325,6 +326,7 @@ func sync_weapon_state() -> void:
 @rpc("any_peer", "call_remote")
 func apply_weapon_state_rpc(payload: Dictionary) -> void:
 	_apply_weapon_state(payload)
+	emit_player_status()
 
 
 ## 应用武器状态到本地（不触发 RPC）。
@@ -487,6 +489,24 @@ func get_armor_status() -> Dictionary:
 	return {"armor": armor, "armor_max": armor_max, "alive": alive}
 
 
+## 按契约发出 player_status_changed（字段固定，含左右武器主要数值）。
+## 本地拥有者与所有端均可调用；HUD 由第 4 路实现，此处只发事件。
+func emit_player_status() -> void:
+	if not is_instance_valid(Game):
+		return
+	var status := {
+		"armor": armor,
+		"armor_max": armor_max,
+		"alive": alive,
+		"fuel": fuel,
+		"fuel_max": fuel_max,
+		"flying": flying,
+		"left_weapon": get_weapon_status("left"),
+		"right_weapon": get_weapon_status("right"),
+	}
+	Game.player_status_changed.emit(peer_id, status)
+
+
 ## 主机端 / 本地结算受击。扣护甲，<=0 判死。
 ## 返回本次是否致死。来源为 0 表示环境伤害。
 ## 客户端（is_authority == false）不做本地结算，返回 false。
@@ -515,6 +535,7 @@ func apply_damage(amount: float, hit_position: Vector3, hit_normal: Vector3,
 func _sync_armor_state() -> void:
 	if not is_authority:
 		return
+	emit_player_status()
 	if multiplayer != null and multiplayer.has_multiplayer_peer() \
 		and multiplayer.get_peers().size() > 0:
 		rpc("apply_armor_state_rpc", armor, armor_max, alive)
@@ -526,6 +547,7 @@ func apply_armor_state_rpc(new_armor: float, new_armor_max: float, new_alive: bo
 	armor = new_armor
 	armor_max = new_armor_max
 	alive = new_alive
+	emit_player_status()
 	if not alive and is_instance_valid(Game):
 		Game.player_died.emit(peer_id)
 
@@ -684,7 +706,14 @@ func resolve_shot(weapon: Dictionary, origin: Vector3 = Vector3.INF,
 	var query := PhysicsRayQueryParameters3D.create(from, to, SHOT_MASK)
 	query.collide_with_areas = true
 	if is_inside_tree():
-		query.exclude = [get_rid()]
+		# 排除自身与所有碰撞体（相机在胶囊内，否则射线会先打到自己）。
+		var exclude := [get_rid()]
+		for child in get_children():
+			if child is CollisionShape3D:
+				var cs: CollisionShape3D = child
+				if cs.shape != null:
+					exclude.append(cs.shape.get_rid())
+		query.exclude = exclude
 	var hit := space.intersect_ray(query)
 	if hit.is_empty():
 		return {}
@@ -701,9 +730,16 @@ func resolve_shot(weapon: Dictionary, origin: Vector3 = Vector3.INF,
 	}
 	if collider == null or not is_instance_valid(collider):
 		return result
+	# 地形冲击坑（独立于敌人判定，先处理，避免被敌人分支拦下）。
+	if collider.is_in_group("voxel_terrain") and is_instance_valid(Game) and Game.world != null:
+		if Game.world.has_method("apply_impact_damage"):
+			Game.world.apply_impact_damage(hit_pos, float(w.get("impact_radius", 0.0)))
 	# 不给玩家 / 队友造成伤害。
 	var is_enemy: bool = collider.is_in_group("enemy") if collider.has_method("is_in_group") else false
 	if not is_enemy:
+		# 命中反馈（无伤害）仍发出，供 HUD 显示。
+		if is_instance_valid(Game):
+			Game.hit_confirmed.emit(peer_id, false, false, hit_pos)
 		return result
 	var dmg_mult := 1.0
 	var weak := false
@@ -725,10 +761,6 @@ func resolve_shot(weapon: Dictionary, origin: Vector3 = Vector3.INF,
 		killed = bool(died) if typeof(died) == TYPE_BOOL else false
 	result["killed"] = killed
 	result["target"] = target
-	# 地形冲击坑。
-	if collider.is_in_group("voxel_terrain") and is_instance_valid(Game) and Game.world != null:
-		if Game.world.has_method("apply_impact_damage"):
-			Game.world.apply_impact_damage(hit_pos, float(w.get("impact_radius", 0.0)))
 	# 重炮溅射：对附近敌人施加伤害（不递归地形）。
 	var splash: float = float(w.get("splash_radius", 0.0))
 	if splash > 0.0:
