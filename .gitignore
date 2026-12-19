@@ -1,0 +1,25 @@
+# Godot
+.godot/
+*.import
+*.import.md5
+
+# Build / export / binaries
+*.exe
+*.zip
+*.pck
+*.apk
+builds/
+exports/
+dist/
+
+# User / editor data
+*.log
+*.tmp
+*.bak
+*.orig
+.DS_Store
+Thumbs.db
+
+# Task notes (keep local only)
+*.patch
+*.rej
