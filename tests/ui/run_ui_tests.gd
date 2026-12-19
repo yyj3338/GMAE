@@ -660,15 +660,20 @@ func _test_hud_null_net() -> void:
 # ---------------------------------------------------------------------------
 
 func _test_layout_1080p() -> void:
+	# 尝试切到 1080p：真实窗口下生效（1920x1080）；headless 的 DisplayServer
+	# 会把视口钳制到固定基准尺寸（实测 1280x720），因此断言对象改为「当前实际视口」，
+	# 验证意图不变——UI 必须铺满它实际所在视口，而不是硬编码 1920x1080。
 	get_window().size = Vector2i(1920, 1080)
 	await _wait_frames(3)
+	var vp := get_viewport().get_visible_rect().size
+	print("[UI TEST] 1080p 布局用例：实际视口 %.0fx%.0f（window.size=%s）" % [vp.x, vp.y, str(get_window().size)])
 
 	# MainMenu
 	_setup_fake("host", [{"id": 1, "name": "Host", "ready": true, "loadout": {}}], 1)
 	Game.set_phase(Game.Phase.MENU)
 	var menu = _new_ui(SCENE_MAIN_MENU)
 	await _wait_frames(3)
-	_check(is_equal_approx(menu.size.x, 1920.0) and is_equal_approx(menu.size.y, 1080.0), "1080p 下 MainMenu 应铺满视口，实际 %.0fx%.0f" % [menu.size.x, menu.size.y])
+	_check(is_equal_approx(menu.size.x, vp.x) and is_equal_approx(menu.size.y, vp.y), "当前视口下 MainMenu 应铺满视口（%.0fx%.0f），实际 %.0fx%.0f" % [vp.x, vp.y, menu.size.x, menu.size.y])
 	_check_within(menu, "Content", "1080p MainMenu 内容")
 	_button(menu, "CreateRoomButton").pressed.emit()
 	await _wait_frames(1)
@@ -680,7 +685,7 @@ func _test_layout_1080p() -> void:
 	Game.set_phase(Game.Phase.MISSION)
 	var hud = _new_ui(SCENE_HUD)
 	await _wait_frames(3)
-	_check(is_equal_approx(hud.size.x, 1920.0) and is_equal_approx(hud.size.y, 1080.0), "1080p 下 HUD 应铺满视口，实际 %.0fx%.0f" % [hud.size.x, hud.size.y])
+	_check(is_equal_approx(hud.size.x, vp.x) and is_equal_approx(hud.size.y, vp.y), "当前视口下 HUD 应铺满视口（%.0fx%.0f），实际 %.0fx%.0f" % [vp.x, vp.y, hud.size.x, hud.size.y])
 	for panel_name in ["TeamPanel", "WavePanel", "TimerPanel", "StatusPanel", "WeaponsPanel", "HintPanel"]:
 		_check_within(hud, panel_name, "1080p HUD " + panel_name)
 	var hint_rect := (_find(hud, "HintPanel") as Control).get_global_rect()
