@@ -35,13 +35,13 @@ func _ready() -> void:
 func _test_build() -> void:
 	_check(_world.is_built(), "世界应完成初始构建")
 	_check(_world.get_chunk_count() == 6 * 3 * 6, "区块数应为 6×3×6=108，实际 %d" % _world.get_chunk_count())
-	_check(_world.has_group("voxel_world"), "世界根节点应在组 voxel_world")
+	_check(_world.is_in_group("voxel_world"), "世界根节点应在组 voxel_world")
 	# 地形碰撞体应位于层 1 且组 voxel_terrain。
 	var chunk := _world.get_chunk(0, 0, 0)
 	_check(chunk != null and chunk.body != null, "应能取得区块及其碰撞体")
 	if chunk != null and chunk.body != null:
 		_check(chunk.body.collision_layer == 1, "地形碰撞体应位于物理层 1")
-		_check(chunk.body.has_group("voxel_terrain"), "地形碰撞体应在组 voxel_terrain")
+		_check(chunk.body.is_in_group("voxel_terrain"), "地形碰撞体应在组 voxel_terrain")
 	_check(_world.get_height_at(48.0, 48.0) >= 4.0, "中央台地高度应可站立")
 
 
@@ -78,7 +78,7 @@ func _test_mesh_collision() -> void:
 		_check(chunk.mesh_inst != null and chunk.mesh_inst.mesh != null, "区块应有网格")
 		if chunk.mesh_inst != null and chunk.mesh_inst.mesh != null:
 			_check(chunk.mesh_inst.mesh.get_surface_count() > 0, "中央区块网格应含表面")
-		_check(chunk.body != null and chunk.body.shape != null, "区块应有碰撞形状")
+		_check(chunk.body != null and chunk.body.get_node_or_null("CollisionShape") != null, "区块应有碰撞形状")
 
 
 func _test_impact_host_only() -> void:
@@ -103,17 +103,19 @@ func _test_impact_host_only() -> void:
 
 func _test_impact_remote_client() -> void:
 	# 模拟客户端：直接调用 apply_impact_remote 应本地应用。
-	var center := Vector3(46.0, 16.0, 46.0)
-	var before := _world.get_block(46, 16, 46)
+	# 选点刻意远离前面已挖的坑，避免测试顺序耦合。
+	var center := Vector3(60.0, 16.0, 60.0)
+	var before := _world.get_block(60, 16, 60)
 	_world.apply_impact_remote(center, 1.5)
 	_check(before, "远程破坏测试前目标应为实心")
-	_check(not _world.get_block(46, 16, 46), "apply_impact_remote 应在客户端本地挖洞")
+	_check(not _world.get_block(60, 16, 60), "apply_impact_remote 应在客户端本地挖洞")
 
 
 func _test_set_block() -> void:
-	var x := 44
+	# 选点同上，避开前面测试的破坏范围。
+	var x := 62
 	var y := 15
-	var z := 44
+	var z := 62
 	var was := _world.get_block(x, y, z)
 	_world.set_block(x, y, z, false)
 	_check(not _world.get_block(x, y, z), "set_block(false) 应清除方块")

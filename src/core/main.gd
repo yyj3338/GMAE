@@ -131,7 +131,7 @@ func _make_placeholder(message: String) -> Label:
 	var label := Label.new()
 	label.text = message
 	label.set_anchors_preset(Control.PRESET_FULL_RECT)
-	label.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.add_theme_font_size_override("font_size", 22)
 	label.add_theme_color_override("font_color", Color(0.9, 0.6, 0.2))

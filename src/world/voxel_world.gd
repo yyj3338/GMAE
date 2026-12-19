@@ -57,21 +57,15 @@ func _ready() -> void:
 	])
 
 
-## 程序化环境：天空渐变 + 雾 + 方向光 + 半球光。不使用任何贴图。
+## 程序化环境：纯色天空 + 雾 + 方向光 + 点光。不使用任何贴图。
 func _setup_environment() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color(0.12, 0.16, 0.24)
-	env.sky_type = Environment.SKY_RADIAL_GRADIENT
-	env.sky_top_color = Color(0.08, 0.13, 0.30)
-	env.sky_horizon_color = Color(0.42, 0.52, 0.70)
-	env.sky_equator_color = Color(0.28, 0.38, 0.55)
-	env.sky_pole_color = Color(0.07, 0.11, 0.24)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY_COLOR
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.55, 0.62, 0.75)
 	env.ambient_light_energy = 0.7
 	env.fog_enabled = true
-	env.fog_color = Color(0.62, 0.70, 0.82)
 	env.fog_light_color = Color(0.75, 0.82, 0.95)
 	env.fog_light_energy = 0.6
 	env.fog_density = 0.012
@@ -86,21 +80,19 @@ func _setup_environment() -> void:
 	sun.light_color = Color(1.0, 0.97, 0.92)
 	sun.shadow_enabled = false
 	add_child(sun)
-	var hemi := HemisphereLight3D.new()
-	hemi.name = "HemisphereLight"
-	hemi.light_energy = 0.55
-	hemi.sky_color = Color(0.55, 0.64, 0.80)
-	hemi.ground_color = Color(0.30, 0.26, 0.20)
-	add_child(hemi)
+	var point := OmniLight3D.new()
+	point.name = "PointLight"
+	point.light_energy = 0.55
+	point.light_color = Color(0.95, 0.98, 1.0)
+	add_child(point)
 
 
 func _create_material() -> void:
 	terrain_material = StandardMaterial3D.new()
-	terrain_material.albedo = Color(1.0, 1.0, 1.0)
+	terrain_material.albedo_color = Color(1.0, 1.0, 1.0)
 	terrain_material.vertex_color_use_as_albedo = true
-	terrain_material.vertex_color_mix = 1.0
 	terrain_material.roughness = 1.0
-	terrain_material.metalness = 0.0
+	terrain_material.metallic = 0.0
 
 
 ## 确定性占用表填充：高度场 + 中央出生台地 + 边界墙 + 底层基岩。
@@ -209,14 +201,14 @@ func _index(x: int, y: int, z: int) -> int:
 
 
 func _set_occupancy(x: int, y: int, z: int, solid: bool) -> void:
-	_occupancy.set_u8(_index(x, y, z), 1 if solid else 0)
+	_occupancy.set(_index(x, y, z), 1 if solid else 0)
 
 
 ## 读取方块是否实心。越界视为空。
 func is_solid(x: int, y: int, z: int) -> bool:
 	if x < 0 or x >= SIZE_X or y < 0 or y >= SIZE_Y or z < 0 or z >= SIZE_Z:
 		return false
-	return _occupancy.get_u8(_index(x, y, z)) == 1
+	return _occupancy.get(_index(x, y, z)) == 1
 
 
 ## 公共方块查询（测试/调试用）。
@@ -257,7 +249,7 @@ func _is_protected(x: int, y: int, z: int) -> bool:
 func apply_impact_damage(global_pos: Vector3, radius: float) -> void:
 	if not _is_host_authority():
 		return
-	var r := clamp(radius, 0.5, 3.0)
+	var r: float = clamp(radius, 0.5, 3.0)
 	var dirty := _carve(global_pos, r)
 	_rebuild_chunks(dirty)
 	if get_multiplayer().get_peers().size() > 0:
@@ -266,7 +258,7 @@ func apply_impact_damage(global_pos: Vector3, radius: float) -> void:
 
 ## 客户端接收破坏数据并本地应用。
 func apply_impact_remote(global_pos: Vector3, radius: float) -> void:
-	var r := clamp(radius, 0.5, 3.0)
+	var r: float = clamp(radius, 0.5, 3.0)
 	var dirty := _carve(global_pos, r)
 	_rebuild_chunks(dirty)
 
@@ -282,12 +274,13 @@ func _carve(center: Vector3, radius: float) -> Dictionary:
 	var max_z := clampi(int(floor(center.z + radius)), 0, SIZE_Z - 1)
 	var r2 := radius * radius
 	for x in range(min_x, max_x + 1):
-		var dx := float(x) + 0.5 - center.x
+		# 到方块 AABB 的最近点距离（块心距离会让半径 0.5 挖不掉正中心块）。
+		var dx := maxf(0.0, maxf(center.x - float(x + 1), float(x) - center.x))
 		for y in range(min_y, max_y + 1):
-			var dy := float(y) + 0.5 - center.y
+			var dy := maxf(0.0, maxf(center.y - float(y + 1), float(y) - center.y))
 			var dy2 := dy * dy
 			for z in range(min_z, max_z + 1):
-				var dz := float(z) + 0.5 - center.z
+				var dz := maxf(0.0, maxf(center.z - float(z + 1), float(z) - center.z))
 				if dx * dx + dy2 + dz * dz <= r2:
 					if is_solid(x, y, z) and not _is_protected(x, y, z):
 						_set_occupancy(x, y, z, false)
@@ -325,8 +318,8 @@ func get_enemy_spawn_points() -> Array:
 	var angles := [0.0, PI / 4, PI / 2, 3.0 * PI / 4, PI, 5.0 * PI / 4, 3.0 * PI / 2, 7.0 * PI / 4]
 	for r in ring:
 		for a in angles:
-			var x := 47.5 + r * cos(a)
-			var z := 47.5 + r * sin(a)
+			var x: float = 47.5 + r * cos(a)
+			var z: float = 47.5 + r * sin(a)
 			if x < 4.0 or x > 91.0 or z < 4.0 or z > 91.0:
 				continue
 			var ix := int(floor(x))
@@ -334,7 +327,7 @@ func get_enemy_spawn_points() -> Array:
 			if _is_boundary(ix, iz):
 				continue
 			var h := _surface_height(ix, iz)
-			result.append(Vector3(x, float(h) + 1.0, z))
+			result.append(Vector3(x, float(h), z))
 	return result
 
 
