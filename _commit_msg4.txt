@@ -1,0 +1,6 @@
+integration: add missing .uid metadata files for merged route-2/route-3 scripts
+
+Godot generated .uid files for route 2 (mech) and route 3 (enemies/mission)
+scripts during the post-merge import; those branches did not commit them while
+route 4 did. Add them so the tree is clean and UID resolution is stable across
+machines. No code changes.
