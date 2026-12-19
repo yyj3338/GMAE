@@ -28,9 +28,12 @@ func _ready() -> void:
 	Game.set_phase(Game.Phase.MENU)
 	await get_tree().process_frame
 
-	var err: Error = _net.join_game("127.0.0.1", PORT, {"name": CLIENT_NAME})
+	# 用房间码加入（覆盖 encode → decode → join_game 全路径）；按 IP/端口加入由场景 2 覆盖。
+	var code: String = _net.encode_room_code("127.0.0.1", PORT)
+	_check(code.begins_with("GMAE-"), "客户端应能生成房间码")
+	var err: Error = _net.join_by_code(code, {"name": CLIENT_NAME})
 	if err != OK:
-		_fail("join_game 失败：%s" % str(_net.last_error))
+		_fail("join_by_code 失败：%s" % str(_net.last_error))
 		_finish()
 		return
 	_check(Game.phase == Game.Phase.MENU, "客户端连接中仍应停留在 MENU")
@@ -50,8 +53,11 @@ func _ready() -> void:
 	_check(not me.is_empty(), "客户端应看到自己的 roster 条目")
 	_check(not bool(me.get("ready", true)), "客户端自身初始 ready 应为 false")
 	_check(str(_net.room_code) != "", "客户端应收到主机广播的房间码")
+	_check(_net.room_code == code, "客户端收到的房间码应与主机侧编码一致")
 
-	# 客户端不能是主机：is_host=false 已检查；开始任务由主机负责
+	# 客户端不是主机：本地调用 request_start_mission 必须失败，不能触发主机/阶段。
+	_check(not _net.request_start_mission(), "客户端调用 request_start_mission 应失败")
+	_check(Game.phase == Game.Phase.LOBBY, "客户端失败的开始请求不应改变阶段")
 	_net.set_ready(true)
 	ok = await _wait_until(func() -> bool:
 		var s := _find_self()

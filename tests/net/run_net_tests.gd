@@ -7,6 +7,7 @@ extends Node
 const HOST_TEST_PORT_A := 17801
 const HOST_TEST_PORT_B := 17802
 const HOST_TEST_PORT_C := 17803
+const HOST_TEST_PORT_D := 17804
 
 var _failures: PackedStringArray = []
 var _checks := 0
@@ -24,6 +25,7 @@ func _ready() -> void:
 	await _test_validation()
 	await _test_guards_and_join_errors()
 	await _test_occupied_port()
+	await _test_join_failure_recovery()
 	_finish()
 
 
@@ -321,6 +323,31 @@ func _test_occupied_port() -> void:
 	_check(net.get_mode() == "" and Game.phase == Game.Phase.MENU, "端口占用失败后应回到可操作状态")
 	blocker.close()
 	await _wait_frames(3)
+
+
+func _test_join_failure_recovery() -> void:
+	await _hard_reset()
+	var net = Game.net
+	# GDScript 的 lambda 按值捕获局部变量；用 Array（引用类型）接信号参数。
+	var captured: Array = []
+	var on_failed := func(r: String) -> void:
+		captured.append(r)
+	net.connection_failed.connect(on_failed)
+	var err: Error = net.join_game("127.0.0.1", HOST_TEST_PORT_D, {})
+	_check(err == OK, "加入未监听的合法地址/端口应返回 OK（失败异步到达），实际：%s" % error_string(err))
+	var t0 := Time.get_ticks_msec()
+	while captured.is_empty() and Time.get_ticks_msec() - t0 < 13000:
+		await get_tree().process_frame
+	net.connection_failed.disconnect(on_failed)
+	var reason := str(captured[0]) if not captured.is_empty() else ""
+	_check(reason != "", "连接未监听端口应在超时内发出 connection_failed（避免 UI 永远卡在连接中）")
+	_check(reason.contains("连接") or reason.contains("超时") or reason.contains("主机"), "连接失败原因应为中文，实际：%s" % reason)
+	_check(Game.phase == Game.Phase.MENU, "连接失败后应停留在 MENU")
+	_check(net.get_mode() == "", "连接失败后会话模式应清空")
+	_check(net.get_players().is_empty(), "连接失败后 roster 应为空")
+	_check(net.start_solo({}) == OK, "连接失败后应可立即重新开始单人")
+	net.leave_game()
+	await _wait(0.3)
 
 
 # ---------------------------------------------------------------------------

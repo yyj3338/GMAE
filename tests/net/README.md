@@ -29,14 +29,17 @@ godot --headless --path . res://tests/net/run_net_smoke.tscn
 - 端口占用：用另一个 ENet server 占住 17803 再建房，必须失败且有中文原因。
   该用例会让 ENet 在 stderr 打印一行 `Couldn't create an ENet host.`——这是预期的负向测试输出，
   不影响退出码。
+- 加入失败/超时恢复：向未监听的合法地址+端口（17804）加入，应在超时内发出 `connection_failed`
+  中文原因、回到可操作的 MENU，并可立即重新开始单人（不会永远卡在“连接中…”）。
 
 ### 2) run_net_smoke.tscn（多进程，约 11 秒）
 
 编排器用 `OS.create_process` / `OS.execute` 启动独立 Godot 进程（每个进程都重新加载 `Game/Net`）：
 
 - 场景 1（端口 **17777**，三进程）：
-  1. host 建房，client 用 `127.0.0.1:17777` 加入；
-  2. 校验客户端初始 ready=false、主机 ready=true、房间码编码的是 `127.0.0.1`；
+  1. host 建房，client 用房间码（`encode_room_code` → `join_by_code`，地址 `127.0.0.1:17777`）加入；
+  2. 校验客户端初始 ready=false、主机 ready=true、房间码编码的是 `127.0.0.1`、客户端收到的房间码与主机一致；
+    客户端本地调用 `request_start_mission()` 必须失败且不改变阶段；
   3. client `set_ready(true)`，host 校验全部 ready 后 `request_start_mission`；
   4. client 在 MISSION 中启动第三个进程（`net_smoke_late_join.tscn`）尝试加入，必须收到
      “任务已开始，无法加入，请等待本局结束”并以 0 退出；
@@ -47,7 +50,7 @@ godot --headless --path . res://tests/net/run_net_smoke.tscn
   1. host + client A 进 MISSION；A 主动 `leave_game`；
   2. host 校验：仍为 MISSION、收到 `peer_left`、roster 只剩自己（游戏继续）；
   3. host `finish_mission` → RESULT → `return_to_lobby` → LOBBY；
-  4. client B 在 LOBBY 加入并准备；host 离开；
+  4. client B 在 LOBBY 用“地址+端口”（`join_game("127.0.0.1", 17778)`）加入并准备；host 离开；
   5. B 校验收到 `disconnected`（原因含“房主”）、回到 MENU、`last_disconnect_reason` 可一次取走。
 
 **端口**：测试占 17777/17778/17801–17803，默认游戏端口是 7777。两个 smoke 场景的 host 由编排器
