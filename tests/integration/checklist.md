@@ -83,8 +83,12 @@
 - [ ] 任务中客户端掉线，其他玩家可继续，不崩溃。
 - [ ] 全程日志无 RPC/解析/孤儿节点错误。
 - [x] `tests/core`、`tests/world`、`tests/integration` headless 测试退出码 0。
-- [x] 追加：`tests/enemies`、`tests/mission`、`tests/net` headless 全部通过。
-- [ ] 打 tag `v0.1.0`，集成结果合入 main（不 force-push）。
+- [x] 追加：`tests/enemies`、`tests/mission`、`tests/net`（含双进程冒烟）、`tests/ui`、
+      E2E（`tests/integration/run_e2e_flow.tscn`）headless 全部退出码 0。
+      （2026 复核：9 个套件 import + 全部 `--headless` 运行 exit=0，无超时。）
+- [x] tag `v0.1.0` 已打并推送，当前指向 `8fc80b5`。
+- [ ] 集成结果合入 `main`（不 force-push，待协调）。
+- [ ] 是否将已推送的 tag `v0.1.0` 前移到最新提交 `a82ab2a`：需 force 更新已推送 tag，待确认。
 
 ## H. 需要协调者处理
 
@@ -93,6 +97,12 @@
 - [x] `project.godot`、`scenes/main.tscn`、`src/core/` 保持第 1 路为主，未被其他路覆盖。
 - [x] `tests/ui` 的 2 项 headless 1080p 布局失败已修复：断言改为比较当前实际视口，
       headless 下 235 项检查全绿（见 F）。
+- [ ] 单机主机判定缺陷（第 3/4 路接口）：MISSION 下 `net_service._mode == Mode.NONE`，
+      第 3 路 `_determine_host()` 调用 `net.is_host()` 返回 false，导致 `MissionState` 为 null、不刷怪。
+      第 1 路不越界修改，待第 3/4 路确认解法（启动置 `Mode.SOLO` / `is_host()` 将 NONE 视为单机主机，
+      或第 3 路把 `net.is_solo()`/`is_host()` 视为主机并在进 MISSION 前显式 `start_solo()`）。
+- [ ] E2E 期间的 `SCRIPT ERROR`（`MechManager.spawn_all`，第 2 路）需第 2 路修复后，
+      第 1 路复跑 E2E 确认日志无 `SCRIPT ERROR`（见 I）。
 
 ## I. 端到端单机流程复核（第 1 路收尾新增）
 
@@ -109,4 +119,8 @@ MENU → LOBBY → MISSION → RESULT → LOBBY → MISSION → RESULT，两轮�
 - [x] 两轮循环节点总数稳定（MENU 52 / LOBBY 52 / MISSION 510 / RESULT 35），无累积。
 - [ ] 已知缺口（非第 1 路职责）：`src/mech/garage/garage_screen.tscn` 属第 2 路未合入资源，
       LOBBY 仍输出 1 个对应占位。已确认不影响已合入模块，待第 2 路补齐该资源后占位消失。
-- 证据：`tests/integration/run_e2e_flow.tscn` 111 项检查通过 / 0 失败，exit 0，无 SCRIPT ERROR。
+- [x] 证据：`tests/integration/run_e2e_flow.tscn` 111 项检查通过 / 0 失败，exit 0。
+- [ ] 已知缺口（第 2 路，需协调）：E2E 运行期间出现 1 处 `SCRIPT ERROR`：
+      `MechManager.spawn_all()`（`src/mech/mech_manager.gd:78`）在 `_ready` 阶段调用
+      `get_tree().create_timer(...)` 时 `get_tree()` 为 null。E2E 断言本身仍全过（111 项，exit 0），
+      但该日志错误属第 2 路内部实现，第 1 路按边界不越界修改，已交协调者转第 2 路修复后复跑确认。
