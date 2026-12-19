@@ -25,6 +25,8 @@ const LOADOUT_MAX_ENTRIES := 16
 const CONNECT_TIMEOUT_SEC := 10.0
 const HANDSHAKE_TIMEOUT_SEC := 6.0
 const PENDING_TIMEOUT_MS := 8000
+## 拒绝握手后先发 _rpc_reject，再延迟断开，确保中文原因能可靠送达客户端。
+const REJECT_DISCONNECT_DELAY_MS := 350
 const MISSION_END_DELAY_SEC := 0.3
 const HOST_CLOSE_FLUSH_SEC := 0.25
 const B32_ALPHABET := "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
@@ -47,6 +49,8 @@ var _mode: int = Mode.NONE
 var _roster: Dictionary = {}
 ## 已连接但尚未完成 profile 握手的 peer id -> 连接时刻（毫秒）
 var _pending: Dictionary = {}
+## 已发送 _rpc_reject、等待延迟断开的 peer id -> 发送时刻（毫秒）
+var _rejecting: Dictionary = {}
 var _local_profile: Dictionary = {}
 var _local_id: int = 0
 var _joined: bool = false
@@ -457,6 +461,7 @@ func _clear_session_fields() -> void:
 	_joined = false
 	_roster.clear()
 	_pending.clear()
+	_rejecting.clear()
 	_local_profile = {}
 	_local_id = 0
 	room_code = ""
@@ -570,12 +575,20 @@ func _sync_error(reason: String, err: int = ERR_INVALID_PARAMETER) -> Error:
 # ---------------------------------------------------------------------------
 
 func _process(_delta: float) -> void:
-	if _mode != Mode.HOST or _pending.is_empty():
+	if _mode != Mode.HOST:
 		return
-	var now := Time.get_ticks_msec()
-	for pid in _pending.keys():
-		if now - int(_pending[pid]) > PENDING_TIMEOUT_MS:
-			_reject_peer(int(pid), "握手超时：加入请求未完成")
+	if not _pending.is_empty():
+		var now := Time.get_ticks_msec()
+		for pid in _pending.keys():
+			if now - int(_pending[pid]) > PENDING_TIMEOUT_MS:
+				_reject_peer(int(pid), "握手超时：加入请求未完成")
+	if not _rejecting.is_empty():
+		var now2 := Time.get_ticks_msec()
+		for pid in _rejecting.keys():
+			if now2 - int(_rejecting[pid]) >= REJECT_DISCONNECT_DELAY_MS:
+				_rejecting.erase(pid)
+				if multiplayer.get_peers().has(int(pid)) and multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+					(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(int(pid), true)
 
 
 func _on_peer_connected(id: int) -> void:
@@ -588,6 +601,7 @@ func _on_peer_disconnected(id: int) -> void:
 	if _mode != Mode.HOST:
 		return
 	_pending.erase(id)
+	_rejecting.erase(id)
 	if not _roster.has(id):
 		return
 	_roster.erase(id)
@@ -600,13 +614,21 @@ func _on_peer_disconnected(id: int) -> void:
 	peer_left.emit(id)
 
 
+## 发送中文拒绝原因并在 REJECT_DISCONNECT_DELAY_MS 后断开。
+## 不立即 disconnect_peer：SceneMultiplayer 可能在本帧稍后才把 RPC 写入 ENet，
+## 立刻断开会让客户端只收到 server_disconnected 而收不到具体原因。
 func _reject_peer(peer_id: int, reason: String) -> void:
 	if peer_id <= HOST_PEER_ID:
 		return
 	_pending.erase(peer_id)
-	if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
-		rpc_id(peer_id, "_rpc_reject", reason)
-		(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(peer_id, false)
+	if _rejecting.has(peer_id):
+		return
+	if not (multiplayer.multiplayer_peer is ENetMultiplayerPeer):
+		return
+	if not multiplayer.get_peers().has(peer_id):
+		return
+	rpc_id(peer_id, "_rpc_reject", reason)
+	_rejecting[peer_id] = Time.get_ticks_msec()
 
 
 # ---------------------------------------------------------------------------

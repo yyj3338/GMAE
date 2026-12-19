@@ -37,6 +37,7 @@ func _ready() -> void:
 	await _test_hud_events()
 	await _test_hud_pause_and_mouse()
 	await _test_hud_null_net()
+	await _test_layout_1080p()
 	Game.net = _real_net
 	Game.set_phase(Game.Phase.MENU)
 	Game.last_result = {}
@@ -93,6 +94,7 @@ func _test_main_menu_with_fake_net() -> void:
 	_check(not _visible(menu, "CreatePanel"), "初始不显示创建房间面板")
 	_check(not _visible(menu, "JoinPanel"), "初始不显示加入房间面板")
 	_check(_has_text(menu, "房间码") and _has_text(menu, "中继") and _has_text(menu, "UDP"), "主菜单应说明房间码/无中继/公网 UDP 端口")
+	_check_within(menu, "Content", "720p MainMenu 内容")
 
 	# 呼号长度限制
 	var name_edit = _find(menu, "NameEdit") as LineEdit
@@ -122,6 +124,7 @@ func _test_main_menu_with_fake_net() -> void:
 	await _wait_frames(1)
 	_check(_visible(menu, "CreatePanel"), "点击创建房间应显示创建面板")
 	_check(not _visible(menu, "JoinPanel"), "创建面板显示时加入面板应隐藏")
+	_check_within(menu, "Content", "720p MainMenu 创建面板")
 	(_find(menu, "PortEdit") as LineEdit).text = "99999"
 	_button(menu, "CreateConfirmButton").pressed.emit()
 	await _wait_frames(1)
@@ -156,6 +159,7 @@ func _test_main_menu_with_fake_net() -> void:
 	_button(menu, "JoinConfirmButton").pressed.emit()
 	await _wait_frames(1)
 	_check(_visible(menu, "ErrorLabel") and _text(menu, "ErrorLabel").contains("地址"), "空地址应有中文提示")
+	_check_within(menu, "Content", "720p MainMenu 加入面板+错误")
 
 	# 房间码加入
 	(_find(menu, "JoinCodeEdit") as LineEdit).text = "GMAE-AAAA-BBBB-CCCC-DDDD"
@@ -339,6 +343,7 @@ func _test_result_screen() -> void:
 	_check(not _visible(screen, "WaitHostLabel"), "主机不应显示等待主机")
 	_check(_visible(screen, "LeaveRoomButton"), "所有人应显示离开房间")
 	_check(not _visible(screen, "NetMissingLabel"), "有 net 时不应显示网络服务未就绪")
+	_check_within(screen, "Content", "720p ResultScreen 内容")
 
 	_button(screen, "ReturnLobbyButton").pressed.emit()
 	await _wait_frames(2)
@@ -445,6 +450,13 @@ func _test_hud_events() -> void:
 	_check(_has_text(hud, "WASD") and _has_text(hud, "Space") and _has_text(hud, "Esc"), "操作提示应包含 WASD/Space/Esc")
 	_check(_text(hud, "TimerLabel").begins_with("任务时间"), "应显示任务计时")
 	_check(_text(hud, "WaveLabel") == "第 1/3 波", "初始波次应为第 1/3 波")
+	for panel_name in ["TeamPanel", "WavePanel", "TimerPanel", "StatusPanel", "WeaponsPanel", "HintPanel"]:
+		_check_within(hud, panel_name, "720p HUD " + panel_name)
+	var hint_rect := (_find(hud, "HintPanel") as Control).get_global_rect()
+	var status_rect := (_find(hud, "StatusPanel") as Control).get_global_rect()
+	var weapons_rect := (_find(hud, "WeaponsPanel") as Control).get_global_rect()
+	_check(hint_rect.end.y <= minf(status_rect.position.y, weapons_rect.position.y) + 0.5, "720p 下操作提示不应压住底部面板")
+	_check((_find(hud, "TeamPanel") as Control).get_global_rect().end.x < (_find(hud, "WavePanel") as Control).get_global_rect().position.x, "720p 下小队面板不应与波次面板重叠")
 
 	# 本地状态
 	var status := {
@@ -454,9 +466,9 @@ func _test_hud_events() -> void:
 	}
 	Game.player_status_changed.emit(1, status)
 	await _wait_frames(2)
-	_check(_text(hud, "ArmorValue") == "装甲 75 / 100", "装甲文本应更新，实际：%s" % _text(hud, "ArmorValue"))
+	_check(_text(hud, "ArmorValue") == "75 / 100", "装甲文本应更新，实际：%s" % _text(hud, "ArmorValue"))
 	_check(is_equal_approx((_find(hud, "ArmorBar") as ProgressBar).value, 75.0), "装甲条应为 75")
-	_check(_text(hud, "FuelValue") == "燃料 40 / 100", "燃料文本应更新")
+	_check(_text(hud, "FuelValue") == "40 / 100", "燃料文本应更新，实际：%s" % _text(hud, "FuelValue"))
 	_check(is_equal_approx((_find(hud, "FuelBar") as ProgressBar).value, 40.0), "燃料条应为 40")
 	_check(_text(hud, "LeftWeaponName") == "重炮", "左臂武器名应更新")
 	_check(_text(hud, "LeftWeaponAmmo") == "弹药 5 / 10", "左臂弹药应更新")
@@ -483,6 +495,9 @@ func _test_hud_events() -> void:
 	await _wait_frames(2)
 	_check(_visible(hud, "NoticePanel"), "mission_notice 应显示通知面板")
 	_check(_text(hud, "NoticeLabel") == "测试通知：第 2 波来袭", "通知文本应更新")
+	_check_within(hud, "NoticePanel", "720p HUD NoticePanel")
+	_check((_find(hud, "NoticePanel") as Control).get_global_rect().position.y >= (_find(hud, "WavePanel") as Control).get_global_rect().end.y, "通知面板应位于波次面板下方")
+	_check((_find(hud, "NoticePanel") as Control).get_global_rect().size.y <= 200.0, "通知面板高度应收敛（autowrap 不应把面板撑高），实际 %.0f" % (_find(hud, "NoticePanel") as Control).get_global_rect().size.y)
 
 	# 命中反馈只认本机
 	Game.hit_confirmed.emit(2, false, false, Vector3.ZERO)
@@ -508,6 +523,8 @@ func _test_hud_events() -> void:
 	await _wait_frames(2)
 	_check(_visible(hud, "BannerPanel"), "本地阵亡应显示横幅")
 	_check(_text(hud, "BannerLabel") == "机体损毁，无法重生，等待任务结束", "本地阵亡文案应正确，实际：%s" % _text(hud, "BannerLabel"))
+	_check_within(hud, "BannerPanel", "720p HUD BannerPanel")
+	_check((_find(hud, "BannerPanel") as Control).get_global_rect().size.y <= 140.0, "阵亡横幅高度应收敛，实际 %.0f" % (_find(hud, "BannerPanel") as Control).get_global_rect().size.y)
 	_check(_text(hud, "TeamState0") == "阵亡", "队友列表应标记阵亡")
 	_check(_text(hud, "TeamArmor0") == "装甲 0", "阵亡后护甲应显示 0")
 
@@ -613,12 +630,80 @@ func _test_hud_null_net() -> void:
 		"right_weapon": {"ammo": 0, "mag_size": 2, "reloading": true, "name": "R"},
 	})
 	await _wait_frames(2)
-	_check(_text(hud, "ArmorValue") == "装甲 50 / 100", "net 为空时仍应响应状态信号")
+	_check(_text(hud, "ArmorValue") == "50 / 100", "net 为空时仍应响应状态信号")
 	_check(_text(hud, "RightWeaponState").contains("装填"), "net 为空时武器状态仍应更新")
 	await _free_ui(hud)
 	Game.net = _real_net
 	Game.set_phase(Game.Phase.MENU)
 	Game.last_result = {}
+
+
+# ---------------------------------------------------------------------------
+# 1080p 布局
+# ---------------------------------------------------------------------------
+
+func _test_layout_1080p() -> void:
+	get_window().size = Vector2i(1920, 1080)
+	await _wait_frames(3)
+
+	# MainMenu
+	_setup_fake("host", [{"id": 1, "name": "Host", "ready": true, "loadout": {}}], 1)
+	Game.set_phase(Game.Phase.MENU)
+	var menu = _new_ui(SCENE_MAIN_MENU)
+	await _wait_frames(3)
+	_check(is_equal_approx(menu.size.x, 1920.0) and is_equal_approx(menu.size.y, 1080.0), "1080p 下 MainMenu 应铺满视口，实际 %.0fx%.0f" % [menu.size.x, menu.size.y])
+	_check_within(menu, "Content", "1080p MainMenu 内容")
+	_button(menu, "CreateRoomButton").pressed.emit()
+	await _wait_frames(1)
+	_check_within(menu, "Content", "1080p MainMenu 创建面板")
+	await _end_test(menu)
+
+	# HUD
+	_setup_fake("solo", [{"id": 1, "name": "Tester", "ready": true, "loadout": {}}], 1)
+	Game.set_phase(Game.Phase.MISSION)
+	var hud = _new_ui(SCENE_HUD)
+	await _wait_frames(3)
+	_check(is_equal_approx(hud.size.x, 1920.0) and is_equal_approx(hud.size.y, 1080.0), "1080p 下 HUD 应铺满视口，实际 %.0fx%.0f" % [hud.size.x, hud.size.y])
+	for panel_name in ["TeamPanel", "WavePanel", "TimerPanel", "StatusPanel", "WeaponsPanel", "HintPanel"]:
+		_check_within(hud, panel_name, "1080p HUD " + panel_name)
+	var hint_rect := (_find(hud, "HintPanel") as Control).get_global_rect()
+	var status_rect := (_find(hud, "StatusPanel") as Control).get_global_rect()
+	var weapons_rect := (_find(hud, "WeaponsPanel") as Control).get_global_rect()
+	_check(hint_rect.end.y <= minf(status_rect.position.y, weapons_rect.position.y) + 0.5, "1080p 下操作提示不应压住底部面板")
+	_check((_find(hud, "TeamPanel") as Control).get_global_rect().end.x < (_find(hud, "WavePanel") as Control).get_global_rect().position.x, "1080p 下小队面板不应与波次面板重叠")
+	await _end_test(hud)
+
+	# ResultScreen
+	_setup_fake("host", [
+		{"id": 1, "name": "Ace", "ready": true, "loadout": {}},
+		{"id": 2, "name": "Rook", "ready": true, "loadout": {}},
+	], 1)
+	Game.set_phase(Game.Phase.RESULT)
+	Game.last_result = {"result": "victory", "stats": {
+		"kills": 17, "time_seconds": 305.0, "waves_cleared": 3,
+		"players": {1: {"kills": 9, "armor": 62.0}, 2: {"kills": 8, "armor": 15.0}},
+	}}
+	var screen = _new_ui(SCENE_RESULT_SCREEN)
+	await _wait_frames(3)
+	_check_within(screen, "Content", "1080p ResultScreen 内容")
+	_check(_text(screen, "ResultTitle") == "任务胜利", "1080p 下结算内容应正常")
+	await _end_test(screen)
+
+	# LobbyPanel 仍保持约 420 宽
+	_setup_fake("host", [
+		{"id": 1, "name": "Host", "ready": true, "loadout": {}},
+		{"id": 2, "name": "Guest", "ready": false, "loadout": {}},
+	], 1, "GMAE-1080-TEST", "192.168.1.50", 7777)
+	Game.set_phase(Game.Phase.LOBBY)
+	var panel = _new_ui(SCENE_LOBBY_PANEL)
+	await _wait_frames(3)
+	_check(panel.size.x >= 400.0 and panel.size.x <= 440.0, "1080p 下 LobbyPanel 宽度仍应约 420，实际 %.0f" % panel.size.x)
+	_check(panel.custom_minimum_size.x >= 420.0, "1080p 下 LobbyPanel 最小宽仍应为 420")
+	_check_within(panel, "Content", "1080p LobbyPanel 内容")
+	await _end_test(panel)
+
+	get_window().size = Vector2i(1280, 720)
+	await _wait_frames(3)
 
 
 # ---------------------------------------------------------------------------
@@ -692,6 +777,16 @@ func _text_of(n) -> String:
 	if n is Label or n is Button or n is LineEdit:
 		return str(n.get("text"))
 	return str(n)
+
+
+func _check_within(root: Node, node_name: String, label: String) -> void:
+	var n := _find(root, node_name)
+	if not (n is Control):
+		_check(false, "%s：找不到 Control 节点 %s" % [label, node_name])
+		return
+	var r := (n as Control).get_global_rect()
+	var vp := get_viewport().get_visible_rect()
+	_check(vp.encloses(r), "%s 超出视口 %.0fx%.0f：%s" % [label, vp.size.x, vp.size.y, str(r)])
 
 
 func _has_text(root: Node, needle: String) -> bool:

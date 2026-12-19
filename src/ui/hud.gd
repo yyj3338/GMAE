@@ -105,9 +105,13 @@ func _ready() -> void:
 	_apply_local_status()
 	_show_hint()
 	_layout()
-	resized.connect(_layout)
+	resized.connect(_on_resized)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	queue_redraw()
+	# autowrap 的 Label 在首帧拿到最终宽度后高度才稳定；延迟再布局一次。
+	await get_tree().process_frame
+	if is_inside_tree():
+		_layout()
 
 
 func _exit_tree() -> void:
@@ -232,7 +236,7 @@ func _build_ui() -> void:
 	sv.add_child(armor_row)
 	armor_row.add_child(UI.label("装甲", 14, UI.COL_TEXT_DIM))
 	armor_row.add_child(UI.spacer(true))
-	_armor_value = UI.label("装甲 — / —", 14, UI.COL_TEXT)
+	_armor_value = UI.label("— / —", 14, UI.COL_TEXT)
 	_armor_value.name = "ArmorValue"
 	armor_row.add_child(_armor_value)
 	_armor_bar = UI.bar(UI.COL_ARMOR, 300, 16)
@@ -245,7 +249,7 @@ func _build_ui() -> void:
 	sv.add_child(fuel_row)
 	fuel_row.add_child(UI.label("燃料", 14, UI.COL_TEXT_DIM))
 	fuel_row.add_child(UI.spacer(true))
-	_fuel_value = UI.label("燃料 — / —", 14, UI.COL_TEXT)
+	_fuel_value = UI.label("— / —", 14, UI.COL_TEXT)
 	_fuel_value.name = "FuelValue"
 	fuel_row.add_child(_fuel_value)
 	_fuel_bar = UI.bar(UI.COL_FUEL, 300, 12)
@@ -278,9 +282,9 @@ func _build_ui() -> void:
 	_hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hint_panel.custom_minimum_size = Vector2(760, 0)
 	add_child(_hint_panel)
+	# 提示文案自带换行，固定两行宽度；不用 autowrap，避免首帧宽度为 0 时 minimum height 爆大。
 	var hint_label := UI.label(HINT_TEXT, 14, UI.COL_TEXT, false, HORIZONTAL_ALIGNMENT_CENTER)
 	hint_label.name = "HintLabel"
-	hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hint_panel.add_child(hint_label)
 
 	# 中央横幅：本地阵亡 / 任务结束
@@ -290,9 +294,9 @@ func _build_ui() -> void:
 	_banner_panel.custom_minimum_size = Vector2(520, 0)
 	_banner_panel.visible = false
 	add_child(_banner_panel)
+	# 横幅文案固定且较短（阵亡提示 / 任务完成 / 任务失败），不用 autowrap。
 	_banner_label = UI.label("", 22, UI.COL_DANGER, true, HORIZONTAL_ALIGNMENT_CENTER)
 	_banner_label.name = "BannerLabel"
-	_banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_banner_panel.add_child(_banner_label)
 
 	# 本地暂停层（最上层）
@@ -428,6 +432,19 @@ func _prefill_from_cache() -> void:
 # ---------------------------------------------------------------------------
 # 布局（直接子节点，按根尺寸手动定位，适配 720p/1080p）
 # ---------------------------------------------------------------------------
+
+func _on_resized() -> void:
+	_layout()
+	# 窗口尺寸改变后，autowrap 标签的宽度也会变；下一帧再量一次高度。
+	_relayout_after_frame()
+
+
+## 不等待返回值的延迟二次布局：autowrap 标签在首次拿到宽度后 minimum height 才会稳定。
+func _relayout_after_frame() -> void:
+	await get_tree().process_frame
+	if is_inside_tree() and _team_panel != null:
+		_layout()
+
 
 func _layout() -> void:
 	if _team_panel == null:
@@ -581,8 +598,8 @@ func _on_peer_left(peer_id: int) -> void:
 func _apply_local_status() -> void:
 	var status: Dictionary = _player_status.get(_local_id, {})
 	if status.is_empty():
-		_armor_value.text = "装甲 — / —"
-		_fuel_value.text = "燃料 — / —"
+		_armor_value.text = "— / —"
+		_fuel_value.text = "— / —"
 		_armor_bar.max_value = 100.0
 		_armor_bar.value = 0.0
 		_fuel_bar.max_value = 100.0
@@ -598,7 +615,7 @@ func _apply_local_status() -> void:
 		armor_max = 100.0
 	_armor_bar.max_value = armor_max
 	_armor_bar.value = clampf(armor, 0.0, armor_max)
-	_armor_value.text = "装甲 %d / %d" % [roundi(maxf(armor, 0.0)), roundi(armor_max)]
+	_armor_value.text = "%d / %d" % [roundi(maxf(armor, 0.0)), roundi(armor_max)]
 	_paint_bar(_armor_bar, UI.COL_DANGER if armor / armor_max <= 0.25 else UI.COL_ARMOR)
 	var fuel := float(status.get("fuel", 0.0))
 	var fuel_max := float(status.get("fuel_max", 100.0))
@@ -606,7 +623,7 @@ func _apply_local_status() -> void:
 		fuel_max = 100.0
 	_fuel_bar.max_value = fuel_max
 	_fuel_bar.value = clampf(fuel, 0.0, fuel_max)
-	_fuel_value.text = "燃料 %d / %d" % [roundi(maxf(fuel, 0.0)), roundi(fuel_max)]
+	_fuel_value.text = "%d / %d" % [roundi(maxf(fuel, 0.0)), roundi(fuel_max)]
 	_paint_bar(_fuel_bar, UI.COL_ORANGE if fuel / fuel_max <= 0.15 else UI.COL_FUEL)
 	_apply_weapon_ui(_left_name, _left_ammo, _left_state, status.get("left_weapon", {}), "左臂武器")
 	_apply_weapon_ui(_right_name, _right_ammo, _right_state, status.get("right_weapon", {}), "右臂武器")
@@ -702,6 +719,9 @@ func _show_notice(text: String, severity: int) -> void:
 			_notice_panel.visible = false
 	)
 	_layout()
+	# 通知面板第一次显示（或文本变长）时，通知 Label 的自动换行高度
+	# 需要先拿到面板内部宽度；下一帧再布局一次，面板高度才会收敛。
+	_relayout_after_frame()
 
 
 func _show_hint() -> void:
