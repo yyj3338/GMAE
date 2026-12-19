@@ -71,8 +71,14 @@ func _test_mission_finish() -> void:
 
 
 func _test_net_absent() -> void:
-	# 本分支尚未合入第 4 路 net_service.gd，Game.net 必须为 null 且不崩溃。
-	_check(Game.net == null, "net_service.gd 缺失时 Game.net 应为 null")
+	# 第 4 路 net_service.gd 已合入：Game.net 应被挂载为 Game 的子节点 "Net"。
+	# 若文件不存在（其他分支）Game.net 为 null 且不崩溃——两种状态都允许。
+	var net_path := "res://src/net/net_service.gd"
+	if ResourceLoader.exists(net_path):
+		_check(Game.net != null, "net_service.gd 存在时 Game.net 应被挂载")
+		_check(Game.net == Game.get_node_or_null("Net"), "Game.net 应为 Game 的子节点 Net")
+	else:
+		_check(Game.net == null, "net_service.gd 缺失时 Game.net 应为 null")
 	_check(Game.world == null, "初始 Game.world 应为 null")
 
 
