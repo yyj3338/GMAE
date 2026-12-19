@@ -78,6 +78,12 @@ var _camera: Camera3D = null
 var _yaw: float = 0.0
 var _pitch: float = 0.0
 
+## ---- 武器状态（左右臂，主机追踪，随 player_status_changed 同步）----
+## "right" / "left" -> { ammo, mag_size, reloading, reload_remaining, cooldown_remaining }
+var weapon_state := {}
+## 是否为主机权威（网络运行中主机为 true，客户端为 false；无网络为 true）。
+var is_authority: bool = true
+
 
 func _ready() -> void:
 	add_to_group("damageable")
@@ -192,9 +198,151 @@ func build_body(visual_loadout: Dictionary = {}) -> void:
 func set_loadout(new_loadout: Dictionary) -> void:
 	loadout = PartLibrary.validate_loadout(new_loadout)
 	set_stats(PartLibrary.compute_stats(loadout))
+	_init_weapon_state()
 	if armor <= 0.0 or armor > armor_max:
 		armor = armor_max
 	build_body()
+
+
+## 初始化左右武器状态（弹匣满、无装填、无冷却）。
+func _init_weapon_state() -> void:
+	weapon_state = {}
+	for side in ["right", "left"]:
+		var w: Dictionary = stats.get(side + "_weapon", {})
+		var mag: int = int(w.get("mag_size", 0))
+		weapon_state[side] = {
+			"ammo": mag,
+			"mag_size": mag,
+			"reloading": false,
+			"reload_remaining": 0.0,
+			"cooldown_remaining": 0.0,
+			"reload_time": float(w.get("reload_time", 0.0)),
+			"fire_interval": float(w.get("fire_interval", 0.2)),
+			"damage": float(w.get("damage", 0.0)),
+			"range": float(w.get("range", 0.0)),
+			"impact_radius": float(w.get("impact_radius", 0.0)),
+			"splash_radius": float(w.get("splash_radius", 0.0)),
+			"weapon_name": str(w.get("weapon_name", "")),
+		}
+
+
+## 取某侧武器状态（"right" / "left"）。
+func get_weapon_state(side: String) -> Dictionary:
+	return weapon_state.get(side, {})
+
+
+## 生成 HUD 契约用的左右武器字段。
+func get_weapon_status(side: String) -> Dictionary:
+	var st: Dictionary = weapon_state.get(side, {})
+	return {
+		"name": st.get("weapon_name", ""),
+		"ammo": int(st.get("ammo", 0)),
+		"mag_size": int(st.get("mag_size", 0)),
+		"reloading": bool(st.get("reloading", false)),
+	}
+
+
+## 主机端推进武器冷却与装填计时；装填完成补满弹匣。
+## 返回 { right: 状态变化?, left: 状态变化? } 或用 changed 标记。
+func tick_weapon(delta: float) -> bool:
+	if not is_authority or not alive:
+		return false
+	var changed := false
+	for side in weapon_state.keys():
+		var st: Dictionary = weapon_state[side]
+		# 冷却。
+		if float(st.get("cooldown_remaining", 0.0)) > 0.0:
+			st["cooldown_remaining"] = maxf(0.0, float(st["cooldown_remaining"]) - delta)
+		# 装填。
+		if bool(st.get("reloading", false)):
+			st["reload_remaining"] = float(st.get("reload_remaining", 0.0)) - delta
+			if float(st["reload_remaining"]) <= 0.0:
+				st["reload_remaining"] = 0.0
+				st["reloading"] = false
+				st["ammo"] = int(st.get("mag_size", 0))
+				changed = true
+	return changed
+
+
+## 主机端判定是否可开火；若可，扣弹匣并设冷却。返回 (是否可开火, 武器数据)。
+func try_fire(side: String) -> Dictionary:
+	var st: Dictionary = weapon_state.get(side, {})
+	if not alive or not is_authority or st.is_empty():
+		return {}
+	if bool(st.get("reloading", false)):
+		return {}
+	if float(st.get("cooldown_remaining", 0.0)) > 0.0:
+		return {}
+	if int(st.get("ammo", 0)) <= 0:
+		return {}
+	st["ammo"] = int(st["ammo"]) - 1
+	st["cooldown_remaining"] = float(st.get("fire_interval", 0.2))
+	return {
+		"damage": float(st.get("damage", 0.0)),
+		"range": float(st.get("range", 0.0)),
+		"impact_radius": float(st.get("impact_radius", 0.0)),
+		"splash_radius": float(st.get("splash_radius", 0.0)),
+		"weapon_name": str(st.get("weapon_name", "")),
+		"mag_size": int(st.get("mag_size", 0)),
+	}
+
+
+## 主机端开始装填（R 或弹匣为 0 时）。已在装填或弹匣已满返回 false。
+func start_reload(side: String) -> bool:
+	var st: Dictionary = weapon_state.get(side, {})
+	if not alive or not is_authority or st.is_empty():
+		return false
+	if bool(st.get("reloading", false)):
+		return false
+	if int(st.get("ammo", 0)) >= int(st.get("mag_size", 0)):
+		return false
+	if float(st.get("mag_size", 0)) <= 0:
+		return false
+	st["reloading"] = true
+	st["reload_remaining"] = float(st.get("reload_time", 0.0))
+	return true
+
+
+## 主机端把弹药 / 装填状态同步到所有端（本地状态 + RPC 广播）。
+func sync_weapon_state() -> void:
+	if not is_authority:
+		return
+	var payload := {}
+	for side in weapon_state.keys():
+		var st: Dictionary = weapon_state[side]
+		payload[side] = {
+			"ammo": int(st.get("ammo", 0)),
+			"mag_size": int(st.get("mag_size", 0)),
+			"reloading": bool(st.get("reloading", false)),
+		}
+	_apply_weapon_state(payload)
+	if multiplayer != null and multiplayer.has_multiplayer_peer() \
+		and multiplayer.get_peers().size() > 0:
+		rpc("apply_weapon_state_rpc", payload)
+
+
+## RPC：所有端应用主机广播的武器状态。
+@rpc("any_peer", "call_remote")
+func apply_weapon_state_rpc(payload: Dictionary) -> void:
+	_apply_weapon_state(payload)
+
+
+## 应用武器状态到本地（不触发 RPC）。
+func _apply_weapon_state(payload: Dictionary) -> void:
+	for side in payload.keys():
+		if not weapon_state.has(side):
+			weapon_state[side] = {
+				"ammo": 0, "mag_size": 0, "reloading": false,
+				"reload_remaining": 0.0, "cooldown_remaining": 0.0,
+				"reload_time": 0.0, "fire_interval": 0.2, "damage": 0.0,
+				"range": 0.0, "impact_radius": 0.0, "splash_radius": 0.0,
+				"weapon_name": "",
+			}
+		var st: Dictionary = weapon_state[side]
+		var src: Dictionary = payload[side]
+		st["ammo"] = int(src.get("ammo", st.get("ammo", 0)))
+		st["mag_size"] = int(src.get("mag_size", st.get("mag_size", 0)))
+		st["reloading"] = bool(src.get("reloading", st.get("reloading", false)))
 
 
 ## 设置机体属性（保留当前护甲比例）。
@@ -334,10 +482,18 @@ func _input(event: InputEvent) -> void:
 			_camera.rotation.x = _pitch
 
 
+## 装甲状态（HUD / 状态同步用）。
+func get_armor_status() -> Dictionary:
+	return {"armor": armor, "armor_max": armor_max, "alive": alive}
+
+
 ## 主机端 / 本地结算受击。扣护甲，<=0 判死。
 ## 返回本次是否致死。来源为 0 表示环境伤害。
+## 客户端（is_authority == false）不做本地结算，返回 false。
 func apply_damage(amount: float, hit_position: Vector3, hit_normal: Vector3,
 	source_peer_id: int = 0, is_weakpoint: bool = false) -> bool:
+	if not is_authority:
+		return false
 	if not alive or amount <= 0.0:
 		return false
 	armor -= amount
@@ -351,7 +507,27 @@ func apply_damage(amount: float, hit_position: Vector3, hit_normal: Vector3,
 		dir = (global_position - hit_position).normalized()
 	if is_instance_valid(Game):
 		Game.damage_taken.emit(peer_id, amount, dir)
+	_sync_armor_state()
 	return died
+
+
+## 主机端广播护甲 / 存活到所有端。
+func _sync_armor_state() -> void:
+	if not is_authority:
+		return
+	if multiplayer != null and multiplayer.has_multiplayer_peer() \
+		and multiplayer.get_peers().size() > 0:
+		rpc("apply_armor_state_rpc", armor, armor_max, alive)
+
+
+## RPC：所有端应用主机同步的护甲 / 存活。
+@rpc("any_peer", "call_remote")
+func apply_armor_state_rpc(new_armor: float, new_armor_max: float, new_alive: bool) -> void:
+	armor = new_armor
+	armor_max = new_armor_max
+	alive = new_alive
+	if not alive and is_instance_valid(Game):
+		Game.player_died.emit(peer_id)
 
 
 ## 死亡：禁用输入、停止运动、发死亡事件（不重生）。
@@ -365,6 +541,11 @@ func die() -> void:
 	flying = false
 	_fly_thrust = 0.0
 	_wish = Vector2.ZERO
+	# 死亡停止装填与开火。
+	for side in weapon_state.keys():
+		var st: Dictionary = weapon_state[side]
+		st["reloading"] = false
+		st["reload_remaining"] = 0.0
 	if is_instance_valid(Game):
 		Game.player_died.emit(peer_id)
 
@@ -473,3 +654,108 @@ func _update_fuel(delta: float) -> void:
 			_fly_thrust = 0.0
 	else:
 		fuel = minf(fuel_max, fuel + regen * delta)
+
+
+## ---- 射击射线解析（主机权威）----
+
+## 射线掩码：1（玩家机甲 / 可受击体）| 4（地形）| 8（敌人）。
+const SHOT_MASK := 1 | 4 | 8
+
+
+## 主机端执行一次射击射线，返回结果字典（空表示未命中）。
+## weapon：try_fire 返回的武器数据；origin / direction：可省略则取自身瞄准。
+func resolve_shot(weapon: Dictionary, origin: Vector3 = Vector3.INF,
+	direction: Vector3 = Vector3.INF) -> Dictionary:
+	if not is_authority or not alive:
+		return {}
+	var w: Dictionary = weapon
+	var range: float = float(w.get("range", 0.0))
+	if range <= 0.0:
+		return {}
+	var from := origin
+	if from == Vector3.INF:
+		from = get_aim_point()
+	var dir := direction
+	if dir == Vector3.INF or dir.length_squared() < 0.0001:
+		dir = get_aim_direction()
+	dir = dir.normalized()
+	var to := from + dir * range
+	var space := get_world_3d().direct_space_state
+	var query := PhysicsRayQueryParameters3D.create(from, to, SHOT_MASK)
+	query.collide_with_areas = true
+	if is_inside_tree():
+		query.exclude = [get_rid()]
+	var hit := space.intersect_ray(query)
+	if hit.is_empty():
+		return {}
+	var collider: Object = hit.get("collider")
+	var hit_pos: Vector3 = hit.get("position", to)
+	var hit_normal: Vector3 = hit.get("normal", Vector3.UP)
+	var result := {
+		"collider": collider,
+		"position": hit_pos,
+		"normal": hit_normal,
+		"damage": float(w.get("damage", 0.0)),
+		"killed": false,
+		"weakpoint": false,
+	}
+	if collider == null or not is_instance_valid(collider):
+		return result
+	# 不给玩家 / 队友造成伤害。
+	var is_enemy: bool = collider.is_in_group("enemy") if collider.has_method("is_in_group") else false
+	if not is_enemy:
+		return result
+	var dmg_mult := 1.0
+	var weak := false
+	if collider.is_in_group("weakpoint"):
+		weak = true
+		dmg_mult = float(collider.get_meta("damage_multiplier", 2.0))
+	elif not collider.is_in_group("damageable"):
+		return result
+	# 取可受击对象（弱点节点通过 get_damageable() 取主体）。
+	var target: Object = collider
+	if collider.has_method("get_damageable"):
+		target = collider.get_damageable()
+	var final_damage: float = float(w.get("damage", 0.0)) * dmg_mult
+	result["weakpoint"] = weak
+	result["damage"] = final_damage
+	var killed := false
+	if target != null and target.has_method("apply_damage"):
+		var died = target.apply_damage(final_damage, hit_pos, hit_normal, peer_id, weak)
+		killed = bool(died) if typeof(died) == TYPE_BOOL else false
+	result["killed"] = killed
+	result["target"] = target
+	# 地形冲击坑。
+	if collider.is_in_group("voxel_terrain") and is_instance_valid(Game) and Game.world != null:
+		if Game.world.has_method("apply_impact_damage"):
+			Game.world.apply_impact_damage(hit_pos, float(w.get("impact_radius", 0.0)))
+	# 重炮溅射：对附近敌人施加伤害（不递归地形）。
+	var splash: float = float(w.get("splash_radius", 0.0))
+	if splash > 0.0:
+		_apply_splash(hit_pos, splash, final_damage, target)
+	# 命中反馈给射击者。
+	if is_instance_valid(Game):
+		Game.hit_confirmed.emit(peer_id, weak, killed, hit_pos)
+	return result
+
+
+## 对附近敌人施加溅射伤害（不伤害玩家 / 队友，不重复主目标）。
+func _apply_splash(center: Vector3, radius: float, damage: float, primary: Object) -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	for node in tree.get_nodes_in_group("enemy"):
+		if node == null or not is_instance_valid(node) or node == primary:
+			continue
+		if not (node is Node3D):
+			continue
+		var n3: Node3D = node
+		if n3.global_position.distance_to(center) > radius:
+			continue
+		var target: Object = node
+		if node.has_method("get_damageable"):
+			target = node.get_damageable()
+		if target != null and target.has_method("apply_damage"):
+			target.apply_damage(damage, center, Vector3.UP, peer_id, false)
+
+

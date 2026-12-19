@@ -138,6 +138,8 @@ func _spawn_players(players: Array) -> void:
 		mech.set_loadout(loadout)
 		var owned := pid == local_peer_id
 		mech.set_locally_owned(owned)
+		# 主机（本机 local_peer_id == 1）对全部机甲结算；客户端不是权威。
+		mech.is_authority = local_peer_id == 1
 		add_child(mech)
 		mech.global_position = _spawn_point_for(i)
 		if owned:
@@ -147,6 +149,7 @@ func _spawn_players(players: Array) -> void:
 			mech.set_process_physics(false)
 			mech.set_process_input(false)
 		mechs[pid] = mech
+		_emit_status(mech)
 
 
 ## 取第 i 个出生点，越界时沿 X 展开。
@@ -154,6 +157,23 @@ func _spawn_point_for(i: int) -> Vector3:
 	if i < _spawn_points.size():
 		return _spawn_points[i]
 	return Vector3(i * 5.0, 0.0, 0.0)
+
+
+## 发出 player_status_changed（契约字段）。
+func _emit_status(mech: Mech) -> void:
+	if not is_instance_valid(Game):
+		return
+	var status := {
+		"armor": mech.armor,
+		"armor_max": mech.armor_max,
+		"alive": mech.is_alive(),
+		"fuel": mech.fuel,
+		"fuel_max": mech.fuel_max,
+		"flying": mech.flying,
+		"left_weapon": mech.get_weapon_status("left"),
+		"right_weapon": mech.get_weapon_status("right"),
+	}
+	Game.player_status_changed.emit(mech.get_peer_id(), status)
 
 
 ## 从玩家条目解析 peer id。
@@ -216,6 +236,81 @@ func _physics_process(delta: float) -> void:
 			_control_local(mech, delta)
 		else:
 			_interpolate_remote(mech, delta)
+		# 主机推进武器冷却 / 装填。
+		if mech.is_alive() and mech.is_authority:
+			if mech.tick_weapon(delta):
+				mech.sync_weapon_state()
+		# 武器输入（本地拥有者）。
+		if mech.is_locally_owned() and mech.is_alive():
+			_handle_weapon_input(mech)
+
+
+## 处理本地武器输入：左键 fire_right、右键 fire_left、R 装填。
+func _handle_weapon_input(mech: Mech) -> void:
+	if mech.is_authority:
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			fire(mech, "right")
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+			fire(mech, "left")
+		if _key_just_pressed_r():
+			reload(mech, "right")
+			reload(mech, "left")
+	else:
+		# 客户端向主机发送开火意图。
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			_request_fire_remote(mech, "right")
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+			_request_fire_remote(mech, "left")
+
+
+## R 键边沿检测（缓存 R 键）。_key_just_pressed 已缓存，但 R 单独触发。
+func _key_just_pressed_r() -> bool:
+	return _key_just_pressed(KEY_R)
+
+
+## 本地 / 主机端开火（主机权威）。
+func fire(mech: Mech, side: String) -> bool:
+	if not mech.is_authority or not mech.is_alive():
+		return false
+	var weapon := mech.try_fire(side)
+	if weapon.is_empty():
+		return false
+	mech.resolve_shot(weapon)
+	mech.sync_weapon_state()
+	return true
+
+
+## 本地 / 主机端装填（主机权威）。
+func reload(mech: Mech, side: String) -> void:
+	if not mech.is_authority or not mech.is_alive():
+		return
+	if mech.start_reload(side):
+		mech.sync_weapon_state()
+
+
+## 客户端向主机发送开火意图。
+func _request_fire_remote(mech: Mech, side: String) -> void:
+	if multiplayer == null or not multiplayer.has_multiplayer_peer():
+		return
+	if multiplayer.get_peers().size() == 0:
+		return
+	rpc_id(1, "rpc_fire_request", mech.get_peer_id(), side,
+		mech.get_aim_point(), mech.get_aim_direction())
+
+
+## 主机接收客户端开火意图。sender 作为源 peer id 校验。
+@rpc("any_peer", "call_remote")
+func rpc_fire_request(_peer_id: int, side: String, origin: Vector3, direction: Vector3) -> void:
+	if not mechs.has(_peer_id):
+		return
+	var mech: Mech = mechs[_peer_id]
+	if not is_instance_valid(mech) or not mech.is_authority or not mech.is_alive():
+		return
+	var weapon := mech.try_fire(side)
+	if weapon.is_empty():
+		return
+	mech.resolve_shot(weapon, origin, direction)
+	mech.sync_weapon_state()
 
 
 ## 本机拥有者输入与物理意图。
