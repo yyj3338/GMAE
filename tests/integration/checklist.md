@@ -69,9 +69,11 @@
 - [x] 主机监听 `Game.mission_ended` 广播 RESULT；客户端收到后 `Game.set_phase`。
 - [x] 主机离开客户端回主菜单；单客户端离开 `peer_left`，机甲销毁、减员处理。
 - 证据：`tests/net/run_net_tests.tscn` 116 checks PASS。
-- [ ] `tests/ui/run_ui_tests.tscn`：233 checks 中 2 项失败，均为 headless 下 1080p
-      布局断言（`get_window().size=1920x1080` 在 headless 不生效，UI 实际 1280x720）。
-      属第 4 路测试的 headless 假设问题，已转交第二台电脑 AI 适配（见 H）。
+- [x] `tests/ui/run_ui_tests.tscn`：headless **全绿**（235 项检查 / 0 失败，exit 0）。
+      原 2 项 1080p 布局失败已修复：headless 的 DisplayServer 会把视口钳制到
+      1280x720（`get_window().size=1920x1080` 不生效），断言由硬编码 1920x1080
+      改为「UI 应铺满**当前实际视口**」（比较 `get_viewport().get_visible_rect().size`），
+      验证意图不变、未削弱覆盖；真实窗口下仍会切到 1920x1080 并据此校验。
 
 ## G. 最终联调（四机 / 多实例）
 
@@ -89,5 +91,22 @@
 - [ ] 确认四台电脑均使用 Godot 4.8.stable（本机因网络受限通过镜像下载 4.8.stable）。
 - [x] 第 2/3/4 路分支已依次合入 `work/part1-world-core`（无共享文件冲突）。
 - [x] `project.godot`、`scenes/main.tscn`、`src/core/` 保持第 1 路为主，未被其他路覆盖。
-- [ ] `tests/ui` 的 2 项 headless 1080p 布局失败需第 4 路负责人确认是否改测试断言
-      （当前为环境限制，非功能缺陷）。
+- [x] `tests/ui` 的 2 项 headless 1080p 布局失败已修复：断言改为比较当前实际视口，
+      headless 下 235 项检查全绿（见 F）。
+
+## I. 端到端单机流程复核（第 1 路收尾新增）
+
+新增用例 `tests/integration/run_e2e_flow.tscn`（headless），依次走
+MENU → LOBBY → MISSION → RESULT → LOBBY → MISSION → RESULT，两轮循环验证
+装卸与累积。
+
+- [x] MENU：恰好 1 个 `MainMenu`、1 个 `UILayer`；无 `VoxelWorld/MechManager/EnemyManager/HUD/LobbyRoot/ResultScreen` 残留。
+- [x] LOBBY：恰好 1 个 `LobbyRoot`(HBoxContainer) + 1 个 `LobbyPanel`；无任务节点/`MainMenu/ResultScreen` 残留。
+- [x] MISSION：恰好 1 个 `VoxelWorld`（挂在 `Main` 下、`is_built()` 为真）+ 1 个 `MechManager` + 1 个 `EnemyManager` + 1 个 `HUD`；
+      世界构建 96x48x96、108 区块；**无任何缺模块占位**（四路模块均已合入）。
+- [x] RESULT：恰好 1 个 `ResultScreen`；`Game.world` 清空，世界/机甲/敌人/HUD 全部释放。
+- [x] 无孤儿节点：离开 MISSION 后任务节点计数归 0；无重复节点：各阶段模块计数恒为 1。
+- [x] 两轮循环节点总数稳定（MENU 52 / LOBBY 52 / MISSION 510 / RESULT 35），无累积。
+- [ ] 已知缺口（非第 1 路职责）：`src/mech/garage/garage_screen.tscn` 属第 2 路未合入资源，
+      LOBBY 仍输出 1 个对应占位。已确认不影响已合入模块，待第 2 路补齐该资源后占位消失。
+- 证据：`tests/integration/run_e2e_flow.tscn` 111 项检查通过 / 0 失败，exit 0，无 SCRIPT ERROR。
