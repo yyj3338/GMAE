@@ -69,9 +69,27 @@ func _ready() -> void:
 	_result_timer = _make_timer(MISSION_END_DELAY_SEC, _on_result_timer_timeout)
 	_close_timer = _make_timer(HOST_CLOSE_FLUSH_SEC, _on_close_timer_timeout)
 	_connect_mp_signals()
+	_setup_hud_feed()
 	# Game 是 autoload，_ready 一定晚于其声明；主机端监听结算以切 RESULT。
 	if not Game.mission_ended.is_connected(_on_mission_ended):
 		Game.mission_ended.connect(_on_mission_ended)
+
+
+## 第 4 路内部辅助：缓存 HUD 需要的 Game 信号，避免 HUD 晚挂载丢初始状态。
+## 与联机会话无关，不参与任何 RPC；Game.net 为 null 时 HUD 会自动忽略它。
+func _setup_hud_feed() -> void:
+	if get_node_or_null("HudFeed") != null:
+		return
+	var path := "res://src/ui/hud_feed.gd"
+	if not ResourceLoader.exists(path):
+		return
+	var scr = load(path)
+	if scr == null or not (scr is Script):
+		return
+	var feed := Node.new()
+	feed.name = "HudFeed"
+	feed.set_script(scr)
+	add_child(feed)
 
 
 func _exit_tree() -> void:
