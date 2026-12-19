@@ -1,0 +1,174 @@
+{
+  "parts": [
+    {
+      "id": "torso_ranger",
+      "name": "游骑兵躯干",
+      "slot": "torso",
+      "description": "均衡型躯干，防护与机动兼顾，适合大多数战场环境。",
+      "stats": {
+        "armor_max": 300.0,
+        "walk_speed": 5.5,
+        "flight_speed": 10.0,
+        "fuel_max": 100.0,
+        "fuel_regen": 6.0,
+        "fuel_burn": 14.0,
+        "boost_multiplier": 1.0,
+        "gravity_scale": 1.0
+      },
+      "visual": {
+        "primary_color": "#4a5d23",
+        "accent_color": "#ff7a1a",
+        "torso_scale": 1.0,
+        "shoulder_scale": 1.0
+      }
+    },
+    {
+      "id": "torso_bulwark",
+      "name": "堡垒躯干",
+      "slot": "torso",
+      "description": "重甲躯干，拥有极高的装甲容量，但机动与飞行能力有所下降。",
+      "stats": {
+        "armor_max": 520.0,
+        "walk_speed": 4.2,
+        "flight_speed": 7.0,
+        "fuel_max": 90.0,
+        "fuel_regen": 5.0,
+        "fuel_burn": 16.0,
+        "boost_multiplier": 0.9,
+        "gravity_scale": 1.15
+      },
+      "visual": {
+        "primary_color": "#3c4a1c",
+        "accent_color": "#ff7a1a",
+        "torso_scale": 1.18,
+        "shoulder_scale": 1.25
+      }
+    },
+    {
+      "id": "arm_autocannon",
+      "name": "自动机炮臂",
+      "slot": "arm",
+      "description": "高射速机炮，弹匣容量大，适合持续压制小型目标。",
+      "stats": {
+        "armor_max": 40.0
+      },
+      "weapon": {
+        "weapon_name": "自动机炮",
+        "damage": 9.0,
+        "fire_interval": 0.09,
+        "mag_size": 40,
+        "reload_time": 1.6,
+        "range": 90.0,
+        "impact_radius": 0.6,
+        "splash_radius": 0.0,
+        "auto_fire": true
+      },
+      "visual": {
+        "primary_color": "#5a5f66",
+        "accent_color": "#ff7a1a",
+        "arm_scale": 1.0,
+        "weapon_type": "autocannon"
+      }
+    },
+    {
+      "id": "arm_cannon",
+      "name": "重炮臂",
+      "slot": "arm",
+      "description": "单发重炮，伤害与溅射范围可观，但射速慢、弹匣小。",
+      "stats": {
+        "armor_max": 70.0
+      },
+      "weapon": {
+        "weapon_name": "重炮",
+        "damage": 46.0,
+        "fire_interval": 0.55,
+        "mag_size": 12,
+        "reload_time": 2.4,
+        "range": 130.0,
+        "impact_radius": 1.4,
+        "splash_radius": 3.5,
+        "auto_fire": false
+      },
+      "visual": {
+        "primary_color": "#4f5358",
+        "accent_color": "#ff7a1a",
+        "arm_scale": 1.15,
+        "weapon_type": "cannon"
+      }
+    },
+    {
+      "id": "legs_biped",
+      "name": "双足步行腿",
+      "slot": "legs",
+      "description": "标准双足步行机构，步态稳定，跳跃高度适中。",
+      "stats": {
+        "armor_max": 30.0,
+        "walk_speed": 0.0,
+        "jump_velocity": 9.0,
+        "boost_multiplier": 1.0
+      },
+      "visual": {
+        "primary_color": "#4a5d23",
+        "accent_color": "#ff7a1a",
+        "leg_scale": 1.0
+      }
+    },
+    {
+      "id": "legs_racer",
+      "name": "竞速高机动腿",
+      "slot": "legs",
+      "description": "轻量化高机动腿，移动与跳跃能力更强，但装甲略低。",
+      "stats": {
+        "armor_max": 15.0,
+        "walk_speed": 1.6,
+        "jump_velocity": 11.5,
+        "boost_multiplier": 1.25
+      },
+      "visual": {
+        "primary_color": "#b3a06a",
+        "accent_color": "#ff7a1a",
+        "leg_scale": 0.92
+      }
+    },
+    {
+      "id": "pack_thruster",
+      "name": "推进器背包",
+      "slot": "backpack",
+      "description": "配备喷气推进器，飞行速度与加速能力出色，是默认的飞行方案。",
+      "stats": {
+        "armor_max": 20.0,
+        "flight_speed": 0.0,
+        "fuel_max": 60.0,
+        "fuel_regen": 2.0,
+        "fuel_burn": 10.0,
+        "boost_multiplier": 1.2
+      },
+      "visual": {
+        "primary_color": "#5a5f66",
+        "accent_color": "#ff7a1a",
+        "thruster_count": 2,
+        "ammo_box": false
+      }
+    },
+    {
+      "id": "pack_ammo",
+      "name": "弹药仓背包",
+      "slot": "backpack",
+      "description": "携带备用弹药与附加装甲，燃料恢复更快，但飞行能力较弱。",
+      "stats": {
+        "armor_max": 40.0,
+        "flight_speed": -2.5,
+        "fuel_max": 40.0,
+        "fuel_regen": 8.0,
+        "fuel_burn": 6.0,
+        "boost_multiplier": 1.0
+      },
+      "visual": {
+        "primary_color": "#6b6f2a",
+        "accent_color": "#ff7a1a",
+        "thruster_count": 0,
+        "ammo_box": true
+      }
+    }
+  ]
+}
