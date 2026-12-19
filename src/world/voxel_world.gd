@@ -128,9 +128,9 @@ func _surface_height(x: int, z: int) -> int:
 	return clampi(int(floor(h)), 4, 26)
 
 
-## 2D 整数哈希，返回 [0, 0x7fffffff]。
+## 2D 整数哈希，返回 [0, 0x7fffffff]。种子 20261219 参与哈希，保证确定性。
 func _hash2(ix: int, iz: int) -> int:
-	var h := ix * 374761393 + iz * 668265263
+	var h := (ix * 374761393 + iz * 668265263) ^ SEED
 	h = (h ^ (h >> 13)) * 1274126177
 	h = h ^ (h >> 16)
 	return h & 0x7fffffff
@@ -230,7 +230,7 @@ func set_block(x: int, y: int, z: int, solid: bool) -> void:
 		return
 	_set_occupancy(x, y, z, solid)
 	_rebuild_chunk(Vector3i(x / CHUNK, y / CHUNK, z / CHUNK))
-	if _is_host_authority():
+	if _is_host_authority() and get_multiplayer().get_peers().size() > 0:
 		rpc("set_block_remote", x, y, z, solid)
 
 
@@ -260,7 +260,8 @@ func apply_impact_damage(global_pos: Vector3, radius: float) -> void:
 	var r := clamp(radius, 0.5, 3.0)
 	var dirty := _carve(global_pos, r)
 	_rebuild_chunks(dirty)
-	rpc("apply_impact_remote", global_pos, r)
+	if get_multiplayer().get_peers().size() > 0:
+		rpc("apply_impact_remote", global_pos, r)
 
 
 ## 客户端接收破坏数据并本地应用。
@@ -311,7 +312,8 @@ func get_player_spawn_points(count: int) -> Array:
 		var z := int(floor(p.y))
 		var h := _surface_height(x, z)
 		var transform := Transform3D()
-		transform.origin = Vector3(p.x, float(h), p.y)
+		# 方块 (x, h, z) 占据 [h, h+1)，地表可行走面在 h+1，脚底贴地。
+		transform.origin = Vector3(p.x, float(h) + 1.0, p.y)
 		result.append(transform)
 	return result
 
@@ -332,13 +334,13 @@ func get_enemy_spawn_points() -> Array:
 			if _is_boundary(ix, iz):
 				continue
 			var h := _surface_height(ix, iz)
-			result.append(Vector3(x, float(h), z))
+			result.append(Vector3(x, float(h) + 1.0, z))
 	return result
 
 
-## 地形高度查询（公开，便于其他模块/测试使用）。
+## 地形高度查询（公开，便于其他模块/测试使用）。返回可行走地表 Y。
 func get_height_at(x: float, z: float) -> float:
-	return float(_surface_height(int(floor(x)), int(floor(z))))
+	return float(_surface_height(int(floor(x)), int(floor(z)))) + 1.0
 
 
 ## 全图确定性校验和（测试用：验证不同实例生成一致地形）。

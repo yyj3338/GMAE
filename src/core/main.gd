@@ -17,6 +17,8 @@ const RESULT_SCENE := "res://src/ui/result_screen.tscn"
 var _task_nodes: Array[Node] = []
 var _ui_nodes: Array[Node] = []
 var _ui_root: Container = null
+## 任务装载代际：阶段再次切换时自增，旧的异步装载据此中止，避免重复/孤儿节点。
+var _mission_generation: int = 0
 
 
 func _ready() -> void:
@@ -42,6 +44,8 @@ func _ready() -> void:
 ## 阶段切换入口。
 func _on_phase_changed(phase: int) -> void:
 	_clear_all()
+	if phase == Game.Phase.MISSION:
+		_mission_generation += 1
 	match phase:
 		Game.Phase.MENU:
 			_load_ui_single(MENU_SCENE)
@@ -81,6 +85,7 @@ func _load_lobby() -> void:
 
 ## MISSION：世界 →（等帧）→ 机甲管理器 →（等帧）→ 敌人管理器 → HUD。
 func _load_mission() -> void:
+	var gen := _mission_generation
 	# 世界：先加入并赋给 Game.world，等至少一帧，保证碰撞与网格就绪。
 	var world := _instantiate_or_placeholder(WORLD_SCENE, "缺少模块：%s" % WORLD_SCENE)
 	if is_instance_valid(world):
@@ -88,12 +93,16 @@ func _load_mission() -> void:
 		Game.world = world
 		_task_nodes.append(world)
 	await get_tree().process_frame
+	if gen != _mission_generation:
+		return
 	# 机甲管理器：必须在敌人生成前就位。
 	var mech := _instantiate_or_placeholder(MECH_SCENE, "缺少模块：%s" % MECH_SCENE)
 	if is_instance_valid(mech):
 		add_child(mech)
 		_task_nodes.append(mech)
 	await get_tree().process_frame
+	if gen != _mission_generation:
+		return
 	# 敌人管理器。
 	var enemy := _instantiate_or_placeholder(ENEMY_SCENE, "缺少模块：%s" % ENEMY_SCENE)
 	if is_instance_valid(enemy):
@@ -127,6 +136,13 @@ func _make_placeholder(message: String) -> Label:
 	label.add_theme_font_size_override("font_size", 22)
 	label.add_theme_color_override("font_color", Color(0.9, 0.6, 0.2))
 	return label
+
+
+## 在 UIRoot 中显示一个占位提示。
+func _set_placeholder(message: String) -> void:
+	var label := _make_placeholder(message)
+	_ui_root.add_child(label)
+	_ui_nodes.append(label)
 
 
 ## 清理任务节点与 UI 节点，避免孤儿节点和重复节点。

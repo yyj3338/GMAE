@@ -83,10 +83,10 @@ func _test_mesh_collision() -> void:
 
 func _test_impact_host_only() -> void:
 	# 无 peer 时视为主机，调用应挖出坑洞。
-	var center := Vector3(48.0, 18.0, 48.0)
-	var before := _world.get_block(48, 18, 48)
+	var center := Vector3(48.0, 15.0, 48.0)
+	var before := _world.get_block(48, 15, 48)
 	_world.apply_impact_damage(center, 2.0)
-	var after := _world.get_block(48, 18, 48)
+	var after := _world.get_block(48, 15, 48)
 	_check(before, "测试前目标方块应为实心")
 	_check(not after, "主机调用 apply_impact_damage 应挖掉目标方块")
 	# 边界墙不可破坏。
@@ -94,20 +94,20 @@ func _test_impact_host_only() -> void:
 	_world.apply_impact_damage(Vector3(1.0, 10.0, 48.0), 2.0)
 	_check(_world.get_block(1, 10, 48), "边界墙方块不应被破坏")
 	# 半径夹紧：0.1 应等价于 0.5，至少挖掉中心方块。
-	var c2 := Vector3(40.0, 14.0, 40.0)
-	var before2 := _world.get_block(40, 14, 40)
+	var c2 := Vector3(44.0, 14.0, 44.0)
+	var before2 := _world.get_block(44, 14, 44)
 	_world.apply_impact_damage(c2, 0.1)
 	_check(before2, "半径夹紧测试前目标应为实心")
-	_check(not _world.get_block(40, 14, 40), "极小半径应被夹到 0.5 并挖掉中心方块")
+	_check(not _world.get_block(44, 14, 44), "极小半径应被夹到 0.5 并挖掉中心方块")
 
 
 func _test_impact_remote_client() -> void:
 	# 模拟客户端：直接调用 apply_impact_remote 应本地应用。
-	var center := Vector3(56.0, 16.0, 56.0)
-	var before := _world.get_block(56, 16, 56)
+	var center := Vector3(46.0, 16.0, 46.0)
+	var before := _world.get_block(46, 16, 46)
 	_world.apply_impact_remote(center, 1.5)
 	_check(before, "远程破坏测试前目标应为实心")
-	_check(not _world.get_block(56, 16, 56), "apply_impact_remote 应在客户端本地挖洞")
+	_check(not _world.get_block(46, 16, 46), "apply_impact_remote 应在客户端本地挖洞")
 
 
 func _test_set_block() -> void:
@@ -124,7 +124,7 @@ func _test_set_block() -> void:
 
 func _test_determinism() -> void:
 	# 生成第二个世界，比较占用校验和，验证确定性。
-	var other := load("res://src/world/voxel_world.tscn").instantiate()
+	var other: VoxelWorld = load("res://src/world/voxel_world.tscn").instantiate()
 	add_child(other)
 	await get_tree().process_frame
 	await get_tree().process_frame

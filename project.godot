@@ -86,6 +86,10 @@ fire_left={
 
 3d/default_gravity=9.8
 3d/physics_ticks_per_second=60
+3d/layer_names/0="world"
+3d/layer_names/1="player_mech"
+3d/layer_names/2="enemy"
+3d/layer_names/3="weakpoint"
 
 [rendering]
 
