@@ -12,7 +12,7 @@ godot --headless --path . res://tests/net/run_net_smoke.tscn
 
 成功后退出码 0；失败打印 `[NET TEST] FAIL` / `[NET SMOKE] FAILED` 并以 1 退出。
 
-### 1) run_net_tests.tscn（单进程，约 6 秒）
+### 1) run_net_tests.tscn（单进程，约 15–20 秒；含一次连接超时/失败恢复用例）
 
 覆盖：
 
