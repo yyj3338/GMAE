@@ -9,8 +9,8 @@ const MAX_ROWS := 4
 
 var _net: Node = null
 var _ready_pending: bool = false
-var _info_token: int = 0
 var _known_names: Dictionary = {}
+var _info_timer: Timer = null
 
 var _mode_label: Label
 var _code_edit: LineEdit
@@ -192,6 +192,13 @@ func _build_ui() -> void:
 	var footer := UI.label("房间码只含主机地址与端口，不提供中继/穿透/匹配；公网联机需在路由器开放 UDP 端口（默认 7777），或使用局域网/虚拟局域网。", 12, UI.COL_TEXT_DIM)
 	footer.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(footer)
+
+	_info_timer = Timer.new()
+	_info_timer.name = "InfoTimer"
+	_info_timer.one_shot = true
+	_info_timer.wait_time = 1.8
+	_info_timer.timeout.connect(_on_info_timer_timeout)
+	add_child(_info_timer)
 
 	_ready_button.pressed.connect(_on_ready_pressed)
 	_start_button.pressed.connect(_on_start_pressed)
@@ -395,19 +402,16 @@ func _flash_info(text: String, seconds: float = 1.8) -> void:
 		return
 	_info_label.text = text
 	_info_label.visible = text != ""
-	_info_token += 1
-	var token := _info_token
-	if not is_inside_tree():
-		return
-	get_tree().create_timer(seconds).timeout.connect(func() -> void:
-		if not is_instance_valid(self):
-			return
-		if token != _info_token:
-			return
-		if _info_label != null:
-			_info_label.visible = false
-			_info_label.text = ""
-	)
+	# 用本面板的子 Timer 而不是 SceneTreeTimer + lambda：面板被释放时 Timer 一并释放，
+	# 不会出现回调打到已释放实例的情况；重复提示会重新计时。
+	if _info_timer != null:
+		_info_timer.start(seconds)
+
+
+func _on_info_timer_timeout() -> void:
+	if _info_label != null:
+		_info_label.visible = false
+		_info_label.text = ""
 
 
 func _net_error(fallback: String) -> String:

@@ -108,10 +108,8 @@ func _ready() -> void:
 	resized.connect(_on_resized)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	queue_redraw()
-	# autowrap 的 Label 在首帧拿到最终宽度后高度才稳定；延迟再布局一次。
-	await get_tree().process_frame
-	if is_inside_tree():
-		_layout()
+	# autowrap 的 Label 在首帧拿到最终宽度后高度才稳定；下一帧再布局一次。
+	_relayout_after_frame()
 
 
 func _exit_tree() -> void:
@@ -439,9 +437,18 @@ func _on_resized() -> void:
 	_relayout_after_frame()
 
 
-## 不等待返回值的延迟二次布局：autowrap 标签在首次拿到宽度后 minimum height 才会稳定。
+## 延迟到下一帧再布局一次（不保留协程/await）：autowrap 标签在首次拿到宽度后
+## minimum height 才会稳定。用 SceneTree.process_frame 的一次性连接，HUD 被释放时
+## 连接会自动断开，不会出现“对已释放实例恢复协程”的风险。
 func _relayout_after_frame() -> void:
-	await get_tree().process_frame
+	var tree := get_tree()
+	if tree == null:
+		return
+	if not tree.process_frame.is_connected(_on_relayout_frame):
+		tree.process_frame.connect(_on_relayout_frame, CONNECT_ONE_SHOT)
+
+
+func _on_relayout_frame() -> void:
 	if is_inside_tree() and _team_panel != null:
 		_layout()
 

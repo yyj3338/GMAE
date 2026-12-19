@@ -31,6 +31,7 @@ func _ready() -> void:
 	await _test_scenes_exist()
 	await _test_main_menu_null_net()
 	await _test_main_menu_with_fake_net()
+	await _test_main_menu_disconnect_reason()
 	await _test_lobby_solo()
 	await _test_lobby_host_and_client()
 	await _test_result_screen()
@@ -175,6 +176,22 @@ func _test_main_menu_with_fake_net() -> void:
 	_check(_visible(menu, "ErrorLabel") and _text(menu, "ErrorLabel").contains("房间码"), "空房间码应有中文提示")
 
 	await _end_test(menu)
+
+
+func _test_main_menu_disconnect_reason() -> void:
+	# 主机离开后客户端回 MENU；新创建的 MainMenu 要显示一次中文原因。
+	_setup_fake("host", [{"id": 1, "name": "Host", "ready": true, "loadout": {}}], 1)
+	_fake.disconnect_reason_to_take = "房主已离开房间"
+	Game.set_phase(Game.Phase.MENU)
+	var menu = _new_ui(SCENE_MAIN_MENU)
+	await _wait_frames(3)
+	_check(_visible(menu, "ErrorLabel") and _text(menu, "ErrorLabel").contains("房主已离开房间"), "MainMenu 创建时应显示一次主机断开原因，实际：%s" % _text(menu, "ErrorLabel"))
+	_check(str(_fake.disconnect_reason_to_take) == "", "MainMenu 读取后应清空一次性断开原因")
+	await _free_ui(menu)
+	var menu2 = _new_ui(SCENE_MAIN_MENU)
+	await _wait_frames(3)
+	_check(not _visible(menu2, "ErrorLabel"), "主机断开原因只应显示一次，重建菜单后不再显示")
+	await _end_test(menu2)
 
 
 # ---------------------------------------------------------------------------
