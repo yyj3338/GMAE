@@ -54,10 +54,18 @@ var paused: bool = false
 var flying: bool = false
 ## 是否本机激活（相机接管视口）。
 var _active := false
+## 是否本机拥有（拥有者做输入与物理，非拥有者插值）。
+var _locally_owned := true
+## 远端变换（拥有者 RPC 同步，非拥有者插值目标）。
+var remote_position := Vector3.ZERO
+var remote_rotation := Quaternion.IDENTITY
+var _remote_active := false
 ## 输入是否被禁用（死亡时）。
 var _input_disabled := false
 ## 飞行垂直推力意图（+1 升、-1 降、0 无）。
 var _fly_thrust: float = 0.0
+## 冲刺意图（地面移动加速）。
+var _sprint := false
 ## 水平移动意图（机甲本地空间，x = 左右、y = 前后）。
 var _wish := Vector2.ZERO
 ## 机身视觉根（第一人称下隐藏，避免穿模）。
@@ -95,12 +103,13 @@ func _ensure_collision() -> void:
 		capsule = CapsuleShape3D.new()
 		shape.shape = capsule
 	capsule.radius = CAPSULE_RADIUS
-	# CapsuleShape3D.height 仅指圆柱段高度，总高 = height + 2 * radius。
-	capsule.height = MECH_HEIGHT - CAPSULE_RADIUS * 2.0
+	# Godot 4.8 的 CapsuleShape3D.height 为总高（含上下半球），直接取机甲总高。
+	capsule.height = MECH_HEIGHT
 	# 碰撞体中心抬到半高，使脚底落在 y = 0。
 	shape.position = Vector3(0.0, MECH_HEIGHT * 0.5, 0.0)
+	# 层 1 = 玩家机甲 / 可受击体，层 3 = 敌人，层 4 = 地形。
 	collision_layer = 1
-	collision_mask = 0
+	collision_mask = 4
 
 
 ## 确保存在第一人称相机。
@@ -251,7 +260,7 @@ func set_active(active: bool) -> void:
 	if _camera == null:
 		return
 	# 无头 / Dummy 显示服务器下 viewport 的 camera_3d 不可写，跳过。
-	if _is_headless_display():
+	if is_headless_display():
 		return
 	if active:
 		_camera.make_current()
@@ -265,20 +274,49 @@ func set_paused(p: bool) -> void:
 	paused = p
 
 
+## 是否本机拥有。
+func is_locally_owned() -> bool:
+	return _locally_owned
+
+
+## 设置本机拥有（拥有者做输入与物理，非拥有者插值）。
+func set_locally_owned(owned: bool) -> void:
+	_locally_owned = owned
+
+
+## 是否可响应输入（本机拥有、存活、未暂停且鼠标被捕获）。
+func can_receive_input() -> bool:
+	return _locally_owned and alive and not paused and not _input_disabled and _mouse_captured()
+
+
+## 应用远端变换（非拥有者位置 / 朝向插值目标）。
+func apply_remote_transform(pos: Vector3, rot: Quaternion) -> void:
+	remote_position = pos
+	remote_rotation = rot
+	_remote_active = true
+
+
+## 由拥有者端同步变换到所有端（非拥有者端应用，拥有者端忽略）。
+@rpc("any_peer")
+func sync_transform(pos: Vector3, rot: Quaternion) -> void:
+	if not _locally_owned:
+		apply_remote_transform(pos, rot)
+
+
 ## 本机是否可响应视角输入。
 func _can_look() -> bool:
 	return alive and not paused and not _input_disabled and _mouse_captured()
 
 
 ## 是否运行在无头 / Dummy 显示服务器（viewport 相机不可写）。
-static func _is_headless_display() -> bool:
+static func is_headless_display() -> bool:
 	var name: String = DisplayServer.get_name()
 	return name == "headless" or name == "Dummy"
 
 
 ## 鼠标是否被捕获（无头 / Dummy 环境视为可输入）。
 static func _mouse_captured() -> bool:
-	if _is_headless_display():
+	if is_headless_display():
 		return true
 	return DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED
 
@@ -343,6 +381,16 @@ func set_fly_thrust(thrust: float) -> void:
 	_fly_thrust = clamp(thrust, -1.0, 1.0)
 
 
+## 设置冲刺意图。
+func set_sprint(sprint: bool) -> void:
+	_sprint = sprint
+
+
+## 是否已收到远端变换。
+func has_remote_transform() -> bool:
+	return _remote_active
+
+
 ## 请求跳跃（仅地面且非飞行）。返回是否成功起跳。
 func request_jump() -> bool:
 	if flying or not is_on_floor():
@@ -363,9 +411,9 @@ func set_flying(enable: bool) -> void:
 	flying = true
 
 
-## 每帧物理：重力、移动、飞行与燃料。
+## 每帧物理：重力、移动、飞行与燃料（仅本机拥有者）。
 func _physics_process(delta: float) -> void:
-	if not alive:
+	if not alive or not _locally_owned:
 		return
 	_update_fuel(delta)
 	var gravity: float = 9.8 * stats.get("gravity_scale", 1.0)
@@ -377,7 +425,10 @@ func _physics_process(delta: float) -> void:
 
 func _move_ground(delta: float, gravity: float) -> void:
 	var speed: float = stats.get("walk_speed", 5.0)
-	var dir := Vector3(_wish.x, 0.0, -_wish.y)
+	if _sprint:
+		speed *= stats.get("boost_multiplier", 1.0)
+	# wish.y = -1 表示向前（机甲本地 -Z），wish.x = +1 表示向右（本地 +X）。
+	var dir := Vector3(_wish.x, 0.0, _wish.y)
 	if dir.length() > 0.0:
 		dir = dir.normalized() * speed
 	else:
@@ -391,14 +442,17 @@ func _move_ground(delta: float, gravity: float) -> void:
 func _move_flying(delta: float, gravity: float) -> void:
 	var speed: float = stats.get("flight_speed", 10.0)
 	var boost: float = stats.get("boost_multiplier", 1.0)
-	var dir := Vector3(_wish.x, 0.0, -_wish.y)
+	# Shift 在飞行中作为加速。
+	if _sprint:
+		speed *= boost
+	var dir := Vector3(_wish.x, 0.0, _wish.y)
 	if dir.length() > 0.0:
 		dir = dir.normalized()
 	else:
 		dir = Vector3.ZERO
-	velocity.x = dir.x * speed * boost
-	velocity.z = dir.z * speed * boost
-	velocity.y = _fly_thrust * speed * boost
+	velocity.x = dir.x * speed
+	velocity.z = dir.z * speed
+	velocity.y = _fly_thrust * speed
 	# 飞行高度上限，避免无限上升。
 	if global_position.y > FLIGHT_Y_LIMIT:
 		global_position.y = FLIGHT_Y_LIMIT

@@ -3,7 +3,7 @@
 [ext_resource type="Script" path="res://src/mech/mech.gd" id="1_mech"]
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_mech"]
 radius = 0.9
-height = 3.4
+height = 5.2
 
 [node name="Mech" type="CharacterBody3D"]
 collision_layer = 1
