@@ -1,12 +1,17 @@
 ## run_e2e_flow.gd
 ## 端到端单机流程集成测试（第 1 路，headless）。
-## 用 headless 场景依次走 MENU → LOBBY → MISSION → RESULT，验证：
+##
+## **本测试刻意绕过 NetService**：直接 Game.set_phase(...) 驱动阶段，不经过
+## Game.net.start_solo / request_start_mission。此时 NetService 仍是 Mode.NONE，
+## 不是真实会话，因此真实流程下的宿主判定 / 出生点 / HUD 初始状态等由
+## run_net_solo_flow.tscn 覆盖，两者职责互不替代。
+##
+## 本测试聚焦 Main 按阶段装卸与资源完整性，验证：
 ##   1. Main 按阶段装卸模块（各阶段仅存在该阶段应有的模块节点）；
 ##   2. 无孤儿节点（离开 MISSION 后世界/机甲/敌人/HUD 全部释放）；
 ##   3. 无重复节点（同一模块不会累积或重复创建）；
-##   4. 已合入模块（world/mech/enemies/hud/menu/lobby/result）不再出现缺模块占位告警。
-## 说明：LOBBY 侧 garage_screen.tscn 属第 2 路未合入资源，占位仍会提示，
-##      本测试不将其判为失败，但会打印出来以便追踪（不削弱对已合入模块的覆盖）。
+##   4. 四路模块（world/mech/garage/enemies/hud/menu/lobby/result）已全部合入，
+##      任何阶段都不出现缺模块占位告警。
 extends Node
 
 const MAIN_SCENE := "res://scenes/main.tscn"
@@ -14,6 +19,7 @@ const MAIN_SCENE := "res://scenes/main.tscn"
 const MERGED_PATHS := [
 	"src/world/voxel_world.tscn",
 	"src/mech/mech_manager.tscn",
+	"src/mech/garage/garage_screen.tscn",
 	"src/enemies/enemy_manager.tscn",
 	"src/ui/hud.tscn",
 	"src/ui/main_menu.tscn",
@@ -119,10 +125,6 @@ func _check_lobby() -> void:
 	_check(_count_named("EnemyManager") == 0, "LOBBY 不应残留敌人节点，实际 %d" % _count_named("EnemyManager"))
 	_check(_count_named("HUD") == 0, "LOBBY 不应残留 HUD，实际 %d" % _count_named("HUD"))
 	_check_no_merged_placeholder()
-	# 已知缺口：第 2 路 garage_screen.tscn 未合入，占位仅在此处出现，作为信息记录。
-	var garage := _count_placeholder_for("garage_screen.tscn")
-	if garage > 0:
-		print("[e2e] 已知缺口：LOBBY 存在 garage_screen.tscn 占位 %d 个（第 2 路资源未合入）。" % garage)
 
 
 func _check_mission() -> void:
@@ -139,6 +141,9 @@ func _check_mission() -> void:
 	_check(_count_named("ResultScreen") == 0, "MISSION 不应残留 ResultScreen，实际 %d" % _count_named("ResultScreen"))
 	# 四路模块全部合入，MISSION 不应再有任何缺模块占位。
 	_check(_count_placeholder_for("缺少模块") == 0, "MISSION 不应有缺模块占位，实际 %d" % _count_placeholder_for("缺少模块"))
+	# 说明：本测试直接 set_phase(MISSION)，NetService 仍是 Mode.NONE，故按契约第 3 路
+	# 会把它判为客户端（不刷怪、MissionState 为空）。这是绕过真实会话的固有限制，
+	# 真实流程下的宿主判定与刷怪由 run_net_solo_flow.tscn 覆盖，此处不做断言。
 
 
 func _check_result() -> void:
@@ -155,7 +160,7 @@ func _check_result() -> void:
 	_check_no_merged_placeholder()
 
 
-## 已合入模块不应出现缺模块占位；同时报告其他占位（如已知的 garage）。
+## 已合入模块不应出现缺模块占位；同时报告任何其他缺模块占位。
 func _check_no_merged_placeholder() -> void:
 	for path in MERGED_PATHS:
 		var n := _count_placeholder_for(path)

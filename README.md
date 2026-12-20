@@ -31,13 +31,22 @@ godot --path . res://scenes/main.tscn
 godot --headless --path . res://tests/core/run_core_tests.tscn
 godot --headless --path . res://tests/world/run_world_tests.tscn
 godot --headless --path . res://tests/integration/run_integration_smoke.tscn
+godot --headless --path . res://tests/integration/run_e2e_flow.tscn
+godot --headless --path . res://tests/integration/run_net_solo_flow.tscn
 godot --headless --path . res://tests/enemies/run_enemy_tests.tscn
 godot --headless --path . res://tests/mission/run_mission_tests.tscn
+godot --headless --path . res://tests/mech/run_mech_tests.tscn
 godot --headless --path . res://tests/net/run_net_tests.tscn
+godot --headless --path . res://tests/net/run_net_smoke.tscn
 godot --headless --path . res://tests/ui/run_ui_tests.tscn
 ```
 
 成功退出码 0；失败会打印原因并 `get_tree().quit(1)`。
+
+两套集成测试职责不同：`run_e2e_flow` 直接 `Game.set_phase(...)` 驱动阶段，验证 Main 的
+装卸/无孤儿/无重复，**刻意绕过 NetService**；`run_net_solo_flow` 走真实会话
+（`Game.net.start_solo → request_start_mission → finish_mission → return_to_lobby → leave_game`），
+验证真实流程下的宿主判定、机甲出生点、HUD 初始状态、敌人刷新与结算释放。
 
 ### 当前测试状态（分支 `work/part1-world-core`，四路已合入）
 
@@ -45,14 +54,19 @@ godot --headless --path . res://tests/ui/run_ui_tests.tscn
 | --- | --- |
 | `tests/core` | 全部通过 |
 | `tests/world` | 全部通过（构建约 1.3 s，108 区块） |
-| `tests/integration` | 全部通过 |
+| `tests/integration/run_integration_smoke` | 全部通过 |
+| `tests/integration/run_e2e_flow` | 116 项检查通过 / 0 失败 |
+| `tests/integration/run_net_solo_flow` | 真实 NetService 单人流程；35 项检查中 34 项通过，**1 项待第 2 路出生点修复**（见下） |
 | `tests/enemies` | 177 passed / 0 failed |
 | `tests/mission` | 93 passed / 0 failed |
+| `tests/mech` | 全部通过（日志含第 2 路 `move_up`/`move_down` InputMap 报错，见“已知限制”） |
 | `tests/net` | 116 checks PASS |
-| `tests/ui` | 233 checks 中 2 项失败（headless 下 1080p 布局断言不生效，见“已知限制”） |
+| `tests/net/run_net_smoke` | 两个场景 PASS（端口 17777/17778） |
+| `tests/ui` | 235 项检查通过 / 0 失败（headless） |
 
 > 首次运行新代码前先执行 `godot --headless --path . --import` 注册 class_name。
 > 输出请重定向到文件再读（管道缓冲会吞输出）；编译失败时 Godot 不自动退出，需加超时/杀进程。
+> `tests/net` 的端口占用负向用例会打印 1 行 `Couldn't create an ENet host.`，属预期。
 
 ## 四路分工
 
@@ -64,6 +78,17 @@ godot --headless --path . res://tests/ui/run_ui_tests.tscn
 | 第 4 路 | `work/part4-net-ui` | `src/net/`、`src/ui/` | ENet 联机、房间码、大厅名单、主菜单/大厅面板/HUD/结算界面 |
 
 第 1 路拥有“公共层”与集成权，但只按契约调用其他三路，不替其实现玩法。
+
+## 分支与版本基线
+
+- 四路开发分支：第 1 路 `work/part1-world-core`、第 2 路 `work/part2-mech-cockpit`、
+  第 3 路 `work/part3-enemies-mission`、第 4 路 `work/part4-net-ui`。
+- 集成基线：`origin/main` 已包含四路内容；第 1 路 `work/part1-world-core` 负责把各分支内容
+  合并并跑全量回归。各分支只推自己的分支，**不 push main、不 force-push、不移动已推送的 tag**，
+  由 lead 统一汇总。
+- tag `v0.1.0` 已打并推送，**未移动**；当前是注释标签，指向提交 `d3e57f4`（tag 对象
+  `267ef5f`，本地与远端一致）。注意：早前交接文档记的 `8fc80b5` 有误，`8fc80b5` 是其后的
+  一次提交，并非 tag 目标；是否前移由 lead 决定。
 
 ## 唯一自动加载
 
@@ -118,9 +143,16 @@ Game="*res://src/core/game.gd"
 - 第 2/3/4 路模块已合入 `work/part1-world-core`；`Main` 在对应阶段装载真实模块，
   缺失时显示占位提示，不崩溃。
 - `src/net/net_service.gd` 已实现，`Game._ready()` 自动挂载为 `Game.net`；离线单机走同一套流程。
-- `tests/ui` 有 2 项 headless 失败：1080p 布局断言在 headless 下不生效
-  （`get_window().size=1920×1080` 在 headless 不改变视口，实际 1280×720）。属测试环境限制，
-  非功能缺陷，待第 4 路负责人适配。
+- **待第 2 路修复**：机甲出生点。世界契约 `get_player_spawn_points()` 返回 `Transform3D`，
+  但 `MechManager._fetch_spawn_points` 只接受 `Vector3`，过滤后为空 → 重试后回退默认出生点。
+  `tests/integration/run_net_solo_flow.tscn` 保留该断言（当前失败：机甲在 `(-2.5,0,0)`，
+  世界出生点 `(33.5,18,40.5)`，约 57m 偏差），待第 2 路合入出生点修复后转绿，**不删断言换绿灯**。
+- **待第 2 路修复**：每物理帧打印 `InputMap action "move_up"/"move_down" doesn't exist`
+  （`MechManager._move_wish`），W/S 不生效；`tests/mech` 与 `run_net_solo_flow` 日志同样出现。
+  契约输入动作为 `move_forward/move_back/move_left/move_right`，`move_up/move_down` 并非契约项。
+- **未做（诚实说明）**：4 机真实联机与真实战斗联调尚未进行。真实 NetService 的单人流程已由
+  `run_net_solo_flow.tscn` 覆盖，但多进程 2–4 人大厅 → 任务 → 战斗 → 结算的端到端联机验收
+  仍待人工/集成阶段完成。
 - 本切片不做 PvP、剧情战役、多张地图、长期养成、自由建造/挖掘、逐方块拼机甲、载具、
   步行出舱、第三人称、手柄/移动平台、Steam、外部美术/音频素材。
 - 无中途加入、无重生、无专用服务器、无匹配/中继/NAT 穿透/主机迁移。
