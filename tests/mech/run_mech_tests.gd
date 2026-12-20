@@ -1,0 +1,364 @@
+## run_mech_tests
+## 第 2 路（机甲与驾驶舱）headless 综合测试。
+##
+## 覆盖：部件库加载、默认 ID、每槽≥2、非法 loadout 回退、属性随装配变化、
+## 默认/重甲/高机动数值差异、左右臂武器数据、headless 生成机甲可加载且移动/飞行不报错、
+## 主机射线命中 / 弱点倍率 / 弹药装填 / 地形冲击、死亡后 apply_damage 失效且输入禁用、
+## GarageScreen 可 headless 实例化。
+##
+## 成功退出码 0，失败打印原因并 get_tree().quit(1)。
+
+extends Node
+
+var failures := 0
+var checks := 0
+## 事件计数（成员变量，避免 GDScript lambda 闭包捕获局部变量不回写）。
+var _status_events := 0
+var _died_events := 0
+var _hit_cb_count := 0
+## 测试地面（移动测试用，用后释放以免遮挡地形射线测试）。
+var _floor: StaticBody3D = null
+
+## 假世界，记录 apply_impact_damage 调用。
+class FakeWorld extends Node:
+	var impact_calls := []
+	func apply_impact_damage(pos: Vector3, radius: float) -> void:
+		impact_calls.append([pos, radius])
+	func get_player_spawn_points(_n: int) -> Array:
+		return [Vector3(0.0, 0.0, 0.0)]
+
+## 假敌人：组 enemy / damageable，apply_damage 返回是否击杀。
+class FakeEnemy extends StaticBody3D:
+	var hp := 100.0
+	var kills := 0
+	func _ready() -> void:
+		add_to_group("enemy")
+		add_to_group("damageable")
+	func apply_damage(amount: float, _hit_position: Vector3, _hit_normal: Vector3,
+		_source_peer_id: int = 0, _is_weakpoint: bool = false) -> bool:
+		hp -= amount
+		if hp <= 0.0:
+			kills += 1
+			return true
+		return false
+	func get_damageable() -> Object:
+		return self
+
+
+func _ready() -> void:
+	await run_all()
+
+
+func run_all() -> void:
+	_test_part_library()
+	_test_loadout_validation_and_stats()
+	_test_weapon_data()
+	await _test_mech_load_and_move()
+	await _test_damage_and_death()
+	await _test_weapon_shots()
+	await _test_garage()
+	if failures > 0:
+		print("MECH_TESTS_FAIL=", failures)
+		get_tree().quit(1)
+	else:
+		print("MECH_TESTS_OK checks=%d" % checks)
+		get_tree().quit(0)
+
+
+## 检查并记录结果。
+func _check(cond: bool, name: String) -> void:
+	checks += 1
+	if cond:
+		print("  PASS ", name)
+	else:
+		print("  FAIL ", name)
+		failures += 1
+
+
+## ---- 部件库 ----
+func _test_part_library() -> void:
+	print("[part_library]")
+	var parts := PartLibrary.load_parts()
+	_check(parts.size() == 8, "load 8 parts")
+	for slot in PartLibrary.SLOTS:
+		var list: Array = PartLibrary.get_slot_parts(slot)
+		_check(list.size() >= 2, "slot %s has >= 2 parts" % slot)
+	var def: Dictionary = PartLibrary.get_default_loadout()
+	_check(def.size() == 5, "default loadout has 5 slots")
+	for slot in PartLibrary.SLOTS:
+		_check(PartLibrary.get_part(def[slot]) != null, "default id valid for %s" % slot)
+	_check(PartLibrary.get_part("torso_ranger") != null, "default torso exists")
+	_check(PartLibrary.get_part("arm_autocannon") != null, "default arm exists")
+
+
+## ---- 非法 loadout 回退与属性 ----
+func _test_loadout_validation_and_stats() -> void:
+	print("[loadout_stats]")
+	var bad := {
+		"torso": "not_a_part", "left_arm": "arm_cannon", "right_arm": "arm_cannon",
+		"legs": "legs_racer", "backpack": "pack_ammo",
+	}
+	var fixed: Dictionary = PartLibrary.validate_loadout(bad)
+	_check(fixed["torso"] == "torso_ranger", "illegal torso falls back to default")
+	_check(fixed["left_arm"] == "arm_cannon", "legal arm kept")
+
+	var def_stats: Dictionary = PartLibrary.compute_stats(PartLibrary.get_default_loadout())
+	var heavy_loadout := {
+		"torso": "torso_bulwark", "left_arm": "arm_cannon", "right_arm": "arm_cannon",
+		"legs": "legs_biped", "backpack": "pack_thruster",
+	}
+	var hm_loadout := {
+		"torso": "torso_ranger", "left_arm": "arm_autocannon", "right_arm": "arm_autocannon",
+		"legs": "legs_racer", "backpack": "pack_thruster",
+	}
+	var heavy_stats: Dictionary = PartLibrary.compute_stats(heavy_loadout)
+	var hm_stats: Dictionary = PartLibrary.compute_stats(hm_loadout)
+	_check(float(heavy_stats.get("armor_max", 0.0)) > float(def_stats.get("armor_max", 0.0)),
+		"heavy armor > default armor")
+	_check(float(hm_stats.get("walk_speed", 0.0)) > float(def_stats.get("walk_speed", 0.0)),
+		"high-mobility walk > default walk")
+	_check(float(hm_stats.get("jump_velocity", 0.0)) > float(def_stats.get("jump_velocity", 0.0)),
+		"high-mobility jump > default jump")
+	_check(float(heavy_stats.get("armor_max", 0.0)) != float(hm_stats.get("armor_max", 0.0)),
+		"heavy and high-mobility armor differ")
+
+
+## ---- 左右臂武器数据 ----
+func _test_weapon_data() -> void:
+	print("[weapon_data]")
+	var stats: Dictionary = PartLibrary.compute_stats(PartLibrary.get_default_loadout())
+	var lw: Dictionary = stats.get("left_weapon", {})
+	var rw: Dictionary = stats.get("right_weapon", {})
+	_check(float(lw.get("damage", 0.0)) > 0.0, "left weapon damage > 0")
+	_check(float(rw.get("damage", 0.0)) > 0.0, "right weapon damage > 0")
+	_check(int(lw.get("mag_size", 0)) > 0, "left weapon mag > 0")
+	_check(float(lw.get("fire_interval", 0.0)) > 0.0, "left weapon fire_interval > 0")
+	_check(str(lw.get("weapon_name", "")) != "", "left weapon has name")
+
+
+## ---- 机甲可加载、移动 / 飞行不报错 ----
+func _test_mech_load_and_move() -> void:
+	print("[mech_load_move]")
+	# 地面。
+	_floor = StaticBody3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(200.0, 0.2, 200.0)
+	var col := CollisionShape3D.new()
+	col.shape = shape
+	col.position = Vector3(0.0, -0.1, 0.0)
+	_floor.add_child(col)
+	_floor.collision_layer = 4
+	_floor.collision_mask = 0
+	add_child(_floor)
+
+	var fake_world := FakeWorld.new()
+	add_child(fake_world)
+	Game.world = fake_world
+
+	Game.set_phase(Game.Phase.MISSION)
+	var manager := preload("res://src/mech/mech_manager.tscn").instantiate()
+	add_child(manager)
+	await get_tree().create_timer(1.0).timeout
+
+	_check(manager.mechs.size() == 1, "manager spawns one local mech")
+	var mech: Mech = manager.mechs.get(1)
+	if mech == null:
+		print("  FAIL mech missing, abort move/flight")
+		failures += 1
+		return
+	_check(mech.is_in_group("damageable"), "mech in damageable group")
+	_check(mech.is_in_group("player_mech"), "mech in player_mech group")
+	_check(mech.get_meta("peer_id", -1) == 1, "mech meta peer_id")
+	_check(mech.armor_max > 0.0, "mech armor_max > 0")
+	_check(mech.stats.get("walk_speed", 0.0) > 0.0, "mech has walk speed")
+
+	# 让引擎物理落地。
+	await get_tree().create_timer(0.4).timeout
+	_check(mech.is_on_floor(), "mech rests on floor")
+	_check(absf(mech.global_position.y) < 0.1, "mech feet at y~0")
+
+	# 地面移动（手动推进物理内核）。
+	mech.set_flying(false)
+	mech.set_wish(Vector2(0.0, -1.0))
+	var start := mech.global_position
+	for i in 60:
+		mech._physics_process(0.016)
+	var moved := mech.global_position - start
+	_check(moved.z < -0.5, "mech moves forward (-Z)")
+
+	# 飞行。
+	mech.global_position = Vector3(0.0, 0.0, 0.0)
+	mech.velocity = Vector3.ZERO
+	mech.fuel = mech.fuel_max
+	mech.set_flying(true)
+	mech.set_wish(Vector2.ZERO)
+	mech.set_fly_thrust(1.0)
+	var fstart := mech.global_position.y
+	for i in 60:
+		mech._physics_process(0.016)
+	_check(mech.global_position.y - fstart > 0.5, "mech ascends in flight")
+	_check(mech.flying, "still flying while fuel remains")
+
+	# 燃料耗尽退出飞行。
+	mech.fuel = 0.0
+	for i in 6:
+		mech._physics_process(0.016)
+	_check(not mech.flying, "fuel exhaustion exits flight")
+
+	manager.clear_all()
+	_check(manager.mechs.size() == 0, "manager clears mechs")
+	# 释放测试地面，避免遮挡后续地形射线测试。
+	if _floor != null and is_instance_valid(_floor):
+		_floor.free()
+	_floor = null
+
+
+## ---- 受击 / 死亡 ----
+func _test_damage_and_death() -> void:
+	print("[damage_death]")
+	var mech = _make_mech(1)
+	if mech == null:
+		print("  FAIL mech missing")
+		failures += 1
+		return
+	# 状态事件。
+	_status_events = 0
+	_died_events = 0
+	var status_cb = func(_peer: int, _status: Dictionary) -> void:
+		_status_events += 1
+	var died_cb = func(_peer: int) -> void:
+		_died_events += 1
+	Game.player_status_changed.connect(status_cb)
+	Game.player_died.connect(died_cb)
+
+	var armor_max: float = mech.armor_max
+	mech.apply_damage(10.0, Vector3.ZERO, Vector3.UP)
+	_check(mech.armor == armor_max - 10.0, "armor reduced by damage")
+	_check(mech.is_alive(), "still alive below lethal")
+
+	# 用当前护甲 + 1 的伤害确保扣到 0 以下致死。
+	mech.apply_damage(mech.armor + 1.0, Vector3.ZERO, Vector3.UP)
+	_check(not mech.is_alive(), "dies when armor <= 0")
+	_check(_died_events > 0, "player_died emitted on death")
+	_check(_status_events > 0, "player_status_changed emitted")
+	_check(not mech.can_receive_input(), "input disabled after death")
+	_check(mech.apply_damage(10.0, Vector3.ZERO, Vector3.UP) == false,
+		"apply_damage ineffective after death")
+	Game.player_status_changed.disconnect(status_cb)
+	Game.player_died.disconnect(died_cb)
+	mech.free()
+
+
+## ---- 武器射线 / 弱点 / 装填 / 地形 ----
+func _test_weapon_shots() -> void:
+	print("[weapon_shots]")
+	var mech = _make_mech(2)
+	if mech == null:
+		print("  FAIL mech missing")
+		failures += 1
+		return
+	var fake_world: FakeWorld = Game.world
+	_hit_cb_count = 0
+	var hit_cb = func(_peer: int, _weak: bool, _killed: bool, _pos: Vector3) -> void:
+		_hit_cb_count += 1
+	Game.hit_confirmed.connect(hit_cb)
+
+	# 假敌人置于机甲前方。
+	var enemy := FakeEnemy.new()
+	var eb := BoxShape3D.new()
+	eb.size = Vector3(2.0, 3.0, 2.0)
+	var ecol := CollisionShape3D.new()
+	ecol.shape = eb
+	enemy.add_child(ecol)
+	enemy.collision_layer = 8
+	enemy.collision_mask = 0
+	enemy.position = Vector3(0.0, 1.5, -18.0)
+	add_child(enemy)
+
+	# 瞄准敌人中心。
+	var aim_dir := (enemy.global_position + Vector3(0.0, 0.5, 0.0) - mech.get_aim_point()).normalized()
+
+	# 普通命中。
+	enemy.hp = 1000.0
+	var w := {"damage": 10.0, "range": 100.0, "impact_radius": 0.0, "splash_radius": 0.0}
+	var r = mech.resolve_shot(w, mech.get_aim_point(), aim_dir)
+	_check(r.get("collider") != null, "shot hits enemy")
+	_check(float(r.get("damage", 0.0)) == 10.0, "normal damage = 10")
+	_check(enemy.hp == 990.0, "enemy took 10 damage")
+	_check(_hit_cb_count > 0, "hit_confirmed emitted")
+
+	# 弱点倍率（给敌人加 weakpoint 组与 damage_multiplier）。
+	enemy.add_to_group("weakpoint")
+	enemy.set_meta("damage_multiplier", 2.0)
+	enemy.hp = 1000.0
+	var r2 = mech.resolve_shot(w, mech.get_aim_point(), aim_dir)
+	_check(bool(r2.get("weakpoint", false)), "weakpoint flagged")
+	_check(float(r2.get("damage", 0.0)) == 20.0, "weakpoint damage = 20")
+	_check(enemy.hp == 980.0, "enemy took 20 weakpoint damage")
+	enemy.remove_from_group("weakpoint")
+	enemy.set_meta("damage_multiplier", 1.0)
+
+	# 弹匣与装填。
+	var ws: Dictionary = mech.get_weapon_state("right")
+	_check(int(ws.get("ammo", 0)) == 40, "right mag full at start")
+	var fired = mech.try_fire("right")
+	_check(not fired.is_empty(), "try_fire allowed")
+	_check(int(mech.get_weapon_state("right").get("ammo", -1)) == 39, "ammo decremented")
+	mech.weapon_state["right"]["ammo"] = 0
+	_check(mech.start_reload("right"), "start reload when empty")
+	_check(bool(mech.get_weapon_state("right").get("reloading", false)), "reloading flag set")
+	mech.tick_weapon(99.0)
+	_check(int(mech.get_weapon_state("right").get("ammo", -1)) == 40, "reload refills mag")
+	_check(not bool(mech.get_weapon_state("right").get("reloading", true)), "reloading cleared")
+
+	# 地形冲击。
+	enemy.free()
+	var terrain := StaticBody3D.new()
+	var tb := BoxShape3D.new()
+	tb.size = Vector3(20.0, 0.4, 20.0)
+	var tcol := CollisionShape3D.new()
+	tcol.shape = tb
+	terrain.add_child(tcol)
+	terrain.collision_layer = 4
+	terrain.collision_mask = 0
+	terrain.position = Vector3(0.0, -0.2, -12.0)
+	terrain.add_to_group("voxel_terrain")
+	add_child(terrain)
+	var t_dir := (terrain.global_position + Vector3(0.0, 0.2, 0.0) - mech.get_aim_point()).normalized()
+	var before := fake_world.impact_calls.size()
+	mech.resolve_shot(w, mech.get_aim_point(), t_dir)
+	_check(fake_world.impact_calls.size() > before, "terrain impact recorded")
+	terrain.free()
+
+	Game.hit_confirmed.disconnect(hit_cb)
+	mech.free()
+
+
+## ---- GarageScreen headless 实例化 ----
+func _test_garage() -> void:
+	print("[garage]")
+	var screen = preload("res://src/mech/garage/garage_screen.tscn").instantiate()
+	add_child(screen)
+	await get_tree().create_timer(0.2).timeout
+	_check(screen.loadout.size() == 5, "garage loads 5-slot loadout")
+	_check(float(screen.stats.get("armor_max", 0.0)) > 0.0, "garage computes stats")
+	_check(screen._preview_mech != null, "garage builds preview mech")
+	screen.select_slot("legs")
+	var list: Array = screen._current_parts
+	_check(list.size() >= 2, "garage legs list has >= 2")
+	screen.select_part(list[0].get("id", ""))
+	_check(screen.loadout.get("legs") == list[0].get("id", ""), "garage selects part")
+	screen.free()
+
+
+## 构建一个测试用机甲（无 manager，直接实例化）。
+func _make_mech(pid: int) -> Mech:
+	var loadout: Dictionary = PartLibrary.get_default_loadout()
+	var mech: Mech = preload("res://src/mech/mech.tscn").instantiate()
+	mech.loadout = loadout
+	mech.peer_id = pid
+	add_child(mech)
+	mech.set_loadout(loadout)
+	mech.is_authority = true
+	mech.global_position = Vector3(0.0, 0.0, 0.0)
+	return mech
