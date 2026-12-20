@@ -72,6 +72,8 @@ var _wish := Vector2.ZERO
 var _body: Node3D = null
 ## 驾驶舱框架根。
 var _cockpit: Node3D = null
+## 战斗机风格驾驶舱 HUD 容器（挂在相机下）。
+var _hud: CockpitHud = null
 ## 射击反馈特效节点（枪口火光 / 曳光 / 命中火花）。
 var _effects: MechEffects = null
 ## 第一人称相机。
@@ -139,6 +141,12 @@ func _ensure_camera() -> void:
 	_camera.far = 600.0
 	_camera.position = Vector3(0.0, COCKPIT_CAM_Y, 0.0)
 	_camera.rotation = Vector3.ZERO
+	# 战斗机风格驾驶舱 HUD 挂在相机下，随视角移动。
+	if _hud == null:
+		_hud = CockpitHud.new()
+		_hud.name = "CockpitHud"
+		_camera.add_child(_hud)
+		_hud.set_mech(self)
 
 
 ## 构建驾驶舱框架：舱框 / 仪表台 / 侧板 / 前视野边框，中间留出准星通道。
@@ -423,6 +431,9 @@ func set_active(active: bool) -> void:
 		_camera.current = true
 	elif _camera.current:
 		_camera.current = false
+	# 驾驶舱 HUD 仅在本机激活机甲上显示。
+	if _hud != null and is_instance_valid(_hud):
+		_hud.visible = active and _locally_owned
 
 
 ## 暂停 / 恢复（暂停停止视角与移动输入）。
