@@ -113,9 +113,11 @@ func _ensure_collision() -> void:
 	capsule.height = MECH_HEIGHT
 	# 碰撞体中心抬到半高，使脚底落在 y = 0。
 	shape.position = Vector3(0.0, MECH_HEIGHT * 0.5, 0.0)
-	# 层 1 = 玩家机甲 / 可受击体，层 3 = 敌人，层 4 = 地形。
-	collision_layer = 1
-	collision_mask = 4
+	# 物理层（project.godot）：层 0 world(bit 1) / 层 1 player_mech(bit 2) /
+	# 层 2 enemy(bit 4) / 层 3 weakpoint(bit 8)。
+	# 机甲自身在 player_mech 层，碰撞检测地形（world）以便落地；敌人层由敌人/射线各自处理。
+	collision_layer = 2
+	collision_mask = 1
 
 
 ## 确保存在第一人称相机。
@@ -409,14 +411,12 @@ func set_active(active: bool) -> void:
 	_active = active
 	if _camera == null:
 		return
-	# 无头 / Dummy 显示服务器下 viewport 的 camera_3d 不可写，跳过。
-	if is_headless_display():
-		return
+	# Godot 4 的 viewport.camera_3d 是只读属性，改用 Camera3D.current 接管/释放相机。
 	if active:
 		_camera.make_current()
-		get_viewport().camera_3d = _camera
-	elif get_viewport().camera_3d == _camera:
-		get_viewport().camera_3d = null
+		_camera.current = true
+	elif _camera.current:
+		_camera.current = false
 
 
 ## 暂停 / 恢复（暂停停止视角与移动输入）。

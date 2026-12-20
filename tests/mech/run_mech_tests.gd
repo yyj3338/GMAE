@@ -174,7 +174,7 @@ func _test_mech_load_and_move() -> void:
 	col.shape = shape
 	col.position = Vector3(0.0, -0.1, 0.0)
 	_floor.add_child(col)
-	_floor.collision_layer = 4
+	_floor.collision_layer = 1
 	_floor.collision_mask = 0
 	add_child(_floor)
 

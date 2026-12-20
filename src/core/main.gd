@@ -87,7 +87,10 @@ func _load_lobby() -> void:
 func _load_mission() -> void:
 	var gen := _mission_generation
 	# 世界：先加入并赋给 Game.world，等至少一帧，保证碰撞与网格就绪。
-	var world := _instantiate_or_placeholder(WORLD_SCENE, "缺少模块：%s" % WORLD_SCENE)
+	# 可通过项目设置 game/world_scene 切换测试地图（默认体素世界）。
+	var world_scene: String = ProjectSettings.get_setting(
+		"game/world_scene", WORLD_SCENE)
+	var world := _instantiate_or_placeholder(world_scene, "缺少模块：%s" % world_scene)
 	if is_instance_valid(world):
 		add_child(world)
 		Game.world = world
