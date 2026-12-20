@@ -201,11 +201,21 @@ func _pick_override(node: Node) -> Node:
 func _determine_host() -> bool:
 	if host_override >= 0:
 		return host_override == 1
-	if _net != null and _net.has_method("is_host"):
-		return bool(_net.call("is_host"))
 	if _net == null:
 		# Contract: Game.net == null means standalone solo play = local host.
 		return true
+	# NetService mode: "" = Mode.NONE (no session: the phase was switched
+	# directly, e.g. an integration test calling Game.set_phase(MISSION)).
+	# With no session there is nobody to be a client of, so run as the
+	# standalone host. With a real session (solo / host / client) the
+	# NetService verdict is authoritative. Only the documented get_mode()
+	# accessor is used; a net without get_mode() falls through to is_host().
+	if _net.has_method("get_mode"):
+		var mode_val: Variant = _net.call("get_mode")
+		if typeof(mode_val) == TYPE_STRING and String(mode_val) == "":
+			return true
+	if _net.has_method("is_host"):
+		return bool(_net.call("is_host"))
 	if is_inside_tree():
 		return multiplayer.is_server()
 	return true
@@ -243,10 +253,13 @@ func _read_roster() -> Array:
 					if not ids.has(pid):
 						ids.append(pid)
 	if ids.is_empty():
+		# No roster: either there is no NetService session (get_players() is
+		# empty in Mode.NONE) or it is still booting. The local player is the
+		# host; get_local_id() is 0 in Mode.NONE, so fall back to 1.
 		var local_id: int = 1
 		if _net != null and _net.has_method("get_local_id"):
 			local_id = int(_net.call("get_local_id"))
-		ids = [local_id]
+		ids = [local_id if local_id > 0 else 1]
 	return ids
 
 

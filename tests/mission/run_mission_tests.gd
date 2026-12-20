@@ -52,6 +52,9 @@ func _run_all() -> void:
 	_test_state_empty_waves()
 	await _test_state_integration()
 	await _test_manager_roster_and_scaling()
+	await _test_manager_no_session_fallback()
+	await _test_manager_session_host_and_client()
+	await _test_manager_strict_contract_net()
 	await _test_manager_spawn_point_retry()
 	await _test_manager_victory()
 	await _test_manager_defeat_all_dead()
@@ -96,6 +99,10 @@ func _make_env(player_ids: Array = [1], host: bool = true, solo: bool = false) -
 	var net: Variant = Fakes.FakeNet.new()
 	net.host = host
 	net.solo = solo
+	# An actual NetService session: mode is "solo"/"host" for hosts, "client"
+	# for clients (the no-session "" fallback is covered by its own tests).
+	net.mode = "client" if not host else ("solo" if solo else "host")
+	net.local_id = 1 if host else 2
 	net.players = []
 	for pid in player_ids:
 		net.players.append({"id": int(pid), "name": "p%d" % int(pid), "ready": true, "loadout": {}})
@@ -342,6 +349,131 @@ func _test_manager_roster_and_scaling() -> void:
 	_ok(mgr3.is_host(), "no net means local host")
 	_ok(mgr3.get_roster_ids().size() == 1, "no net means a single solo player")
 	_clear_env({"game": game3, "world": world3, "net": null}, mgr3)
+	await get_tree().process_frame
+
+
+func _test_manager_no_session_fallback() -> void:
+	print("-- manager no-session (standalone) fallback")
+	# NetService present but in Mode.NONE: get_mode() == "", is_host() == false,
+	# get_players() == [] and get_local_id() == 0 (this is what the E2E test
+	# sees when it calls Game.set_phase(MISSION) directly, bypassing NetService).
+	var game: Variant = Fakes.FakeGame.new()
+	game.phase = Fakes.FakeGame.Phase.MISSION
+	var net: Variant = Fakes.FakeNet.new()
+	net.mode = ""
+	net.host = false
+	net.solo = false
+	net.local_id = 0
+	net.players = []
+	game.add_child(net)
+	game.net = net
+	var world: Variant = Fakes.FakeWorld.new()
+	world.spawn_points = _ring_points()
+	world.build_floor(120.0)
+	game.add_child(world)
+	game.world = world
+	_rig.add_child(game)
+	var mgr: Variant = ManagerScript.new()
+	mgr.game_override = game
+	mgr.world_override = world
+	mgr.options_override = FASTEST_OPTIONS.duplicate(true)
+	_rig.add_child(mgr)
+
+	_ok(mgr.is_host() == true, "no-session net (get_mode()=='') is treated as standalone host")
+	_ok(mgr.get_state() != null, "no-session host has a live MissionState")
+	_ok(mgr.get_roster_ids() == [1], "no-session roster falls back to player id 1 (got %s)" % str(mgr.get_roster_ids()))
+	var spawned: bool = await _wait_until(func() -> bool: return mgr.get_enemies().size() >= 1, 2.0)
+	_ok(spawned, "no-session host spawns enemies")
+	_ok(game.wave_log.size() >= 1, "no-session host emits wave_changed to the Game")
+	var counts_ok: bool = await _wait_until(func() -> bool: return game.count_log.size() >= 1, 1.0)
+	_ok(counts_ok, "no-session host emits enemy_count_changed to the Game")
+	_ok(game.notice_log.size() >= 1, "no-session host emits mission_notice to the Game")
+	_clear_env({"game": game, "world": world, "net": net}, mgr)
+	await get_tree().process_frame
+
+
+func _test_manager_session_host_and_client() -> void:
+	print("-- manager with real session (host vs client)")
+	# Host with a session: host flag comes from NetService.is_host().
+	var env_h: Dictionary = _make_env([1, 2], true)
+	var mgr_h: Variant = _make_manager(env_h)
+	_ok(mgr_h.is_host() == true, "session host (net.is_host()==true) stays host")
+	_ok(mgr_h.get_state() != null, "session host has a MissionState")
+	_ok(mgr_h.get_roster_ids().size() == 2, "session host uses net.get_players() as the roster")
+	_clear_env(env_h, mgr_h)
+	await get_tree().process_frame
+
+	# Client with a session: never a host, no local wave machine, no local spawn.
+	var env_c: Dictionary = _make_env([1, 2], false)
+	env_c["net"].local_id = 2
+	var mgr_c: Variant = _make_manager(env_c)
+	_ok(mgr_c.is_host() == false, "session client (net.is_host()==false, local_id>1) is a client")
+	_ok(mgr_c.get_state() == null, "session client has no local MissionState")
+	_ok(mgr_c.get_enemies().size() == 0, "session client never spawns enemies locally")
+	_ok(env_c["game"].finish_calls.is_empty(), "session client never finishes the mission locally")
+	_clear_env(env_c, mgr_c)
+	await get_tree().process_frame
+
+
+func _test_manager_strict_contract_net() -> void:
+	print("-- manager with a strict-contract net (no get_mode/get_unique_id)")
+	# Only the documented NetService methods exist on this double. A regression
+	# in EnemyManager calling a non-contract method would fail here.
+	var game: Variant = Fakes.FakeGame.new()
+	game.phase = Fakes.FakeGame.Phase.MISSION
+	var net: Variant = Fakes.StrictContractNet.new()
+	net.host = true
+	net.solo = false
+	net.local_id = 1
+	net.players = [{"id": 1, "name": "h", "ready": true, "loadout": {}},
+			{"id": 2, "name": "c", "ready": true, "loadout": {}}]
+	game.add_child(net)
+	game.net = net
+	var world: Variant = Fakes.FakeWorld.new()
+	world.spawn_points = _ring_points()
+	world.build_floor(120.0)
+	game.add_child(world)
+	game.world = world
+	_rig.add_child(game)
+	var mgr: Variant = ManagerScript.new()
+	mgr.game_override = game
+	mgr.world_override = world
+	mgr.options_override = FASTEST_OPTIONS.duplicate(true)
+	_rig.add_child(mgr)
+	_ok(net.has_method("get_mode") == false, "strict-contract net exposes no get_mode()")
+	_ok(mgr.is_host() == true, "strict-contract net falls back to is_host()")
+	_ok(mgr.get_state() != null, "strict-contract host has a MissionState")
+	_ok(mgr.get_roster_ids() == [1, 2], "strict-contract roster uses get_players()")
+	var spawned: bool = await _wait_until(func() -> bool: return mgr.get_enemies().size() >= 1, 2.0)
+	_ok(spawned, "strict-contract host spawns enemies")
+	_clear_env({"game": game, "world": world, "net": net}, mgr)
+	await get_tree().process_frame
+
+	# Same strict contract, but as a client: is_host()==false must win.
+	var game2: Variant = Fakes.FakeGame.new()
+	game2.phase = Fakes.FakeGame.Phase.MISSION
+	var net2: Variant = Fakes.StrictContractNet.new()
+	net2.host = false
+	net2.local_id = 2
+	net2.players = [{"id": 1, "name": "h", "ready": true, "loadout": {}},
+			{"id": 2, "name": "c", "ready": true, "loadout": {}}]
+	game2.add_child(net2)
+	game2.net = net2
+	var world2: Variant = Fakes.FakeWorld.new()
+	world2.spawn_points = _ring_points()
+	game2.add_child(world2)
+	game2.world = world2
+	_rig.add_child(game2)
+	var mgr2: Variant = ManagerScript.new()
+	mgr2.game_override = game2
+	mgr2.world_override = world2
+	mgr2.options_override = FASTEST_OPTIONS.duplicate(true)
+	_rig.add_child(mgr2)
+	_ok(mgr2.is_host() == false, "strict-contract client (is_host()==false) is a client")
+	_ok(mgr2.get_state() == null, "strict-contract client has no MissionState")
+	mgr2._net_wave(1, 3, "active")
+	_ok(game2.wave_log.size() == 1, "strict-contract client still forwards RPC events")
+	_clear_env({"game": game2, "world": world2, "net": net2}, mgr2)
 	await get_tree().process_frame
 
 
