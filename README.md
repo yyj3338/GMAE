@@ -18,6 +18,8 @@ GMAE 是一款 3D 体素第一人称机甲合作 PvE 射击游戏：2–4 名玩
 1. 用 Godot 4.8.stable 打开本目录（`project.godot`）。
 2. 主场景为 `res://scenes/main.tscn`，直接运行即可。
 3. 窗口基准 1280×720，可放大到 1080p。
+4. **Windows 快捷启动**：直接双击本目录的 `run_game.bat`。脚本会自动寻找
+   `..\Godot48\Godot_v4.8-stable_win64_console.exe`、本目录下的同款 exe，或 PATH 里的 `godot`。
 
 命令行运行（示例）：
 
