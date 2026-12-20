@@ -84,6 +84,7 @@ func run_all() -> void:
 	await _test_transform_spawn_points()
 	await _test_local_peer_ownership()
 	await _test_garage()
+	_test_shoulder_and_aim()
 	if failures > 0:
 		print("MECH_TESTS_FAIL=", failures)
 		get_tree().quit(1)
@@ -106,12 +107,12 @@ func _check(cond: bool, name: String) -> void:
 func _test_part_library() -> void:
 	print("[part_library]")
 	var parts := PartLibrary.load_parts()
-	_check(parts.size() == 12, "load 12 parts")
+	_check(parts.size() == 15, "load 15 parts")
 	for slot in PartLibrary.SLOTS:
 		var list: Array = PartLibrary.get_slot_parts(slot)
 		_check(list.size() >= 2, "slot %s has >= 2 parts" % slot)
 	var def: Dictionary = PartLibrary.get_default_loadout()
-	_check(def.size() == 5, "default loadout has 5 slots")
+	_check(def.size() == 7, "default loadout has 7 slots")
 	for slot in PartLibrary.SLOTS:
 		_check(PartLibrary.get_part(def[slot]) != null, "default id valid for %s" % slot)
 	_check(PartLibrary.get_part("torso_ranger") != null, "default torso exists")
@@ -222,7 +223,7 @@ func _test_mech_load_and_move() -> void:
 	_check(mech.is_on_floor(), "mech rests on floor")
 	_check(absf(mech.global_position.y) < 0.1, "mech feet at y~0")
 
-	# 地面移动（手动推进物理内核）。
+	# 地面移动（带惯性：加速度逼近目标速度）。
 	mech.set_flying(false)
 	mech.set_wish(Vector2(0.0, -1.0))
 	var start := mech.global_position
@@ -231,24 +232,42 @@ func _test_mech_load_and_move() -> void:
 	var moved := mech.global_position - start
 	_check(moved.z < -0.5, "mech moves forward (-Z)")
 
-	# 飞行。
+	# 长按空格起飞（消耗燃料），空中松开则下落。
 	mech.global_position = Vector3(0.0, 0.0, 0.0)
 	mech.velocity = Vector3.ZERO
 	mech.fuel = mech.fuel_max
-	mech.set_flying(true)
 	mech.set_wish(Vector2.ZERO)
-	mech.set_fly_thrust(1.0)
+	mech.set_jump_held(true)
 	var fstart := mech.global_position.y
 	for i in 60:
 		mech._physics_process(0.016)
-	_check(mech.global_position.y - fstart > 0.5, "mech ascends in flight")
-	_check(mech.flying, "still flying while fuel remains")
-
-	# 燃料耗尽退出飞行。
-	mech.fuel = 0.0
-	for i in 6:
+	_check(mech.global_position.y - fstart > 0.5, "long-press jump lifts off")
+	_check(mech.fuel < mech.fuel_max, "takeoff consumes fuel")
+	_check(mech.flying, "airborne while flying")
+	# 空中不回复燃料。
+	var fuel_air := mech.fuel
+	mech.set_jump_held(false)
+	for i in 30:
 		mech._physics_process(0.016)
-	_check(not mech.flying, "fuel exhaustion exits flight")
+	_check(mech.fuel <= fuel_air + 0.001, "fuel does not regenerate in the air")
+	# 燃料耗尽后无法继续上升（下落）。
+	mech.fuel = 0.0
+	mech.velocity = Vector3.ZERO
+	mech.global_position = Vector3(0.0, 6.0, 0.0)
+	mech.set_jump_held(true)
+	var y0 := mech.global_position.y
+	for i in 20:
+		mech._physics_process(0.016)
+	_check(mech.global_position.y < y0, "no fuel -> falls instead of ascending")
+	mech.set_jump_held(false)
+
+	# 落地后燃料回复。
+	mech.global_position = Vector3(0.0, 0.0, 0.0)
+	mech.velocity = Vector3.ZERO
+	mech.fuel = 0.0
+	for i in 20:
+		mech._physics_process(0.016)
+	_check(mech.fuel > 0.0, "fuel regenerates after landing")
 
 	manager.clear_all()
 	_check(manager.mechs.size() == 0, "manager clears mechs")
@@ -501,7 +520,7 @@ func _test_garage() -> void:
 	var screen = preload("res://src/mech/garage/garage_screen.tscn").instantiate()
 	add_child(screen)
 	await get_tree().create_timer(0.2).timeout
-	_check(screen.loadout.size() == 5, "garage loads 5-slot loadout")
+	_check(screen.loadout.size() == 7, "garage loads 7-slot loadout")
 	_check(float(screen.stats.get("armor_max", 0.0)) > 0.0, "garage computes stats")
 	_check(screen._preview_mech != null, "garage builds preview mech")
 	screen.select_slot("legs")
@@ -516,6 +535,61 @@ func _test_garage() -> void:
 	_check(screen._preview_mech != null, "garage rebuilds preview for gundam")
 	_check(screen._frame_buttons.get("gundam", null) != null, "garage has frame buttons")
 	screen.free()
+
+
+## ---- 肩部武器 / 自瞄 / 多重锁定 ----
+func _test_shoulder_and_aim() -> void:
+	print("[shoulder_aim]")
+	var mech = _make_mech(1)
+	var gundam_frame := FrameLibrary.get_frame("gundam")
+	var gl: Dictionary = gundam_frame.get("loadout", {})
+	mech.set_loadout(gl)
+	_check(bool(mech.get_shoulder_state("left").get("lock_on", false)),
+		"left shoulder rocket pod lock_on")
+	_check(str(mech.get_shoulder_state("right").get("weapon_name", "")) == "肩炮",
+		"right shoulder has cannon")
+	_check(str(mech.get_shoulder_state("left").get("weapon_name", "")) == "火箭炮",
+		"left shoulder has rocket launcher")
+	# 肩部装备模型节点（火箭巢 / 肩炮 / 枪口标记）。
+	_check(mech._body.get_node_or_null("LeftRocketPod") != null, "rocket pod model built")
+	_check(mech._body.get_node_or_null("RightShoulderCannonBody") != null, "shoulder cannon model built")
+	_check(mech._body.get_node_or_null("LeftShoulderMuzzle") != null, "shoulder muzzle marker built")
+	# 自瞄：开启并给目标后，开火方向指向目标。
+	var target := FakeEnemy.new()
+	add_child(target)
+	target.global_position = mech.get_aim_point() + Vector3(3.0, 0.0, -20.0)
+	mech.set_auto_aim(false, null)
+	var dir_plain := mech.get_fire_direction()
+	mech.set_auto_aim(true, target)
+	var dir_aim := mech.get_fire_direction()
+	var expect := (target.global_position - mech.get_aim_point()).normalized()
+	_check(dir_aim.distance_to(expect) < 0.01, "auto-aim directs bullet at locked target")
+	_check(dir_plain.distance_to(dir_aim) > 0.01, "auto-aim changes fire direction")
+	# 多重锁定：进入锁定模式并推进进度。
+	_check(mech.begin_shoulder_lock("left"), "enter multi-lock mode")
+	for i in 70:
+		mech.update_shoulder_lock(0.016)
+	var locked := mech.get_locked_shoulder_targets()
+	_check(locked.has(target), "rocket pod locks the target")
+	# 齐射 12 枚：消耗 1 次齐射并命中目标。
+	var hp_before: float = target.hp
+	var weapon := mech.try_fire_shoulder("left")
+	_check(not weapon.is_empty(), "rocket pod can fire after lock")
+	var hits := mech.fire_shoulder_salvo(weapon, "left", locked)
+	_check(hits.size() == 12, "salvo fires 12 rockets")
+	_check(target.hp < hp_before, "salvo damages locked target")
+	mech.cancel_shoulder_lock()
+	_check(not mech.is_shoulder_locking(), "lock mode cleared")
+	_check(mech.get_locked_shoulder_targets().is_empty(), "locked boxes cleared after salvo")
+	# 肩炮：长冷却。
+	var w2 := mech.try_fire_shoulder("right")
+	_check(not w2.is_empty(), "shoulder cannon can fire")
+	mech.tick_weapon(1.0)
+	_check(mech.try_fire_shoulder("right").is_empty(), "shoulder cannon blocked by long cooldown")
+	mech.tick_weapon(10.0)
+	_check(not mech.try_fire_shoulder("right").is_empty(), "shoulder cannon ready after cooldown")
+	target.free()
+	mech.free()
 
 
 ## 构建一个测试用机甲（无 manager，直接实例化）。

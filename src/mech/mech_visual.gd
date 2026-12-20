@@ -57,7 +57,8 @@ static func build_mech(loadout: Dictionary, stats: Dictionary = {}) -> Node3D:
 	var waist_scale: float = _f(torso_visual, "waist_scale", 1.0)
 	# 高达风格按参考图体态单独建模：厚重肩甲 + 收腰 + 棱角长腿 + 小头 + 背包推进。
 	if gundam:
-		_build_gundam_frame(root, v_torso, v_left, v_right, v_legs, v_pack)
+		_build_gundam_frame(root, v_torso, v_left, v_right, v_legs, v_pack,
+			_visual(loadout, "left_shoulder"), _visual(loadout, "right_shoulder"))
 		root.add_to_group("mech_visual")
 		return root
 
@@ -137,6 +138,12 @@ static func build_mech(loadout: Dictionary, stats: Dictionary = {}) -> Node3D:
 			shoulder_glow.position = Vector3(s * (shoulder_x + 0.24 * shoulder_scale), shoulder_y, 0.0)
 			root.add_child(shoulder_glow)
 
+	# 通用机身：左右肩部装备（肩炮 / 火箭巢）。
+	_build_shoulder_gear(root, str(_visual(loadout, "left_shoulder").get("shoulder_type", "none")),
+		-1.0, shoulder_x, shoulder_y + 0.5, 0.85, "Left")
+	_build_shoulder_gear(root, str(_visual(loadout, "right_shoulder").get("shoulder_type", "none")),
+		1.0, shoulder_x, shoulder_y + 0.5, 0.85, "Right")
+
 	# ---- 手臂 + 武器 ----
 	_build_arm(root, v_left, -1.0, shoulder_x, shoulder_y, "LeftArm", "LeftWeapon")
 	_build_arm(root, v_right, 1.0, shoulder_x, shoulder_y, "RightArm", "RightWeapon")
@@ -200,7 +207,8 @@ static func _build_back_hammer(root: Node3D, pack_y: float, pack_z: float,
 ## 高达风格机体（按参考图体态重建）：厚重肩甲 + 肩炮舱、收腰、棱角长腿、
 ## 小头 + 蓝色 V 字天线、绿色发光眼与荧光点缀、背包推进单元、背部黑色机械锤。
 static func _build_gundam_frame(root: Node3D, v_torso: Dictionary, v_left: Dictionary,
-	v_right: Dictionary, v_legs: Dictionary, v_pack: Dictionary) -> void:
+	v_right: Dictionary, v_legs: Dictionary, v_pack: Dictionary,
+	v_lshoulder: Dictionary = {}, v_rshoulder: Dictionary = {}) -> void:
 	var white := _hex(v_torso, "primary_color", W_WHITE)
 	var blue := _hex(v_torso, "accent_color", W_BLUE)
 	var glow := _hex(v_torso, "glow_color", W_GLOW_GREEN)
@@ -288,7 +296,7 @@ static func _build_gundam_frame(root: Node3D, v_torso: Dictionary, v_left: Dicti
 		fin.rotation_degrees = Vector3(0.0, 0.0, -s * 34.0)
 		root.add_child(fin)
 
-	# ---- 厚重肩甲 + 肩炮舱 ----
+	# ---- 厚重肩甲 + 肩部装备 ----
 	for s in [-1.0, 1.0]:
 		var shoulder_x := 0.95 + 0.36 * shoulder_scale
 		var shoulder := _box(Vector3(0.82 * shoulder_scale, 0.72, 0.92), white, "ShoulderArmor")
@@ -297,14 +305,21 @@ static func _build_gundam_frame(root: Node3D, v_torso: Dictionary, v_left: Dicti
 		var shoulder_top := _box(Vector3(0.86 * shoulder_scale, 0.16, 0.96), blue, "ShoulderTop")
 		shoulder_top.position = Vector3(s * shoulder_x, 4.42, 0.0)
 		root.add_child(shoulder_top)
-		var pod := _box(Vector3(0.5, 0.34, 0.95), dark, "ShoulderPod")
-		pod.position = Vector3(s * shoulder_x, 4.72, -0.05)
-		root.add_child(pod)
-		for b in 2:
-			var barrel := _cyl(0.05, 0.55, dark, "PodBarrel")
-			barrel.position = Vector3(s * shoulder_x + (-0.12 + 0.24 * b), 4.7, -0.62)
-			barrel.rotation = Vector3(PI * 0.5, 0.0, 0.0)
-			root.add_child(barrel)
+		var gear_vis: Dictionary = v_lshoulder if s < 0.0 else v_rshoulder
+		var stype: String = str(gear_vis.get("shoulder_type", "none"))
+		if stype == "none" or stype == "":
+			# 无肩部武器时保留黑色肩炮舱外观。
+			var pod := _box(Vector3(0.5, 0.34, 0.95), dark, "ShoulderPod")
+			pod.position = Vector3(s * shoulder_x, 4.72, -0.05)
+			root.add_child(pod)
+			for b in 2:
+				var barrel := _cyl(0.05, 0.55, dark, "PodBarrel")
+				barrel.position = Vector3(s * shoulder_x + (-0.12 + 0.24 * b), 4.7, -0.62)
+				barrel.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+				root.add_child(barrel)
+		else:
+			_build_shoulder_gear(root, stype, s, shoulder_x, 4.72, 1.0,
+				"Left" if s < 0.0 else "Right")
 		var sg := _glow_box(Vector3(0.1, 0.16, 0.2), glow, "ShoulderGlow")
 		sg.position = Vector3(s * (shoulder_x + 0.42 * shoulder_scale), 4.05, 0.0)
 		root.add_child(sg)
@@ -332,6 +347,37 @@ static func _build_gundam_frame(root: Node3D, v_torso: Dictionary, v_left: Dicti
 ## 读取腿部缩放（缺省 1.0）。
 static func leg_scale_of(v_legs: Dictionary) -> float:
 	return _f(v_legs, "leg_scale", 1.0)
+
+
+## 肩部装备外观：肩炮（长炮管）或火箭巢（4 管）；带肩部枪口标记节点。
+static func _build_shoulder_gear(root: Node3D, stype: String, sgn: float, sx: float,
+	sy: float, s: float, label: String) -> void:
+	if stype == "" or stype == "none":
+		return
+	var x: float = sgn * sx
+	var dark := Color(0.08, 0.085, 0.09)
+	if stype == "cannon":
+		var body := _box(Vector3(0.44 * s, 0.3 * s, 0.9 * s), dark, label + "ShoulderCannonBody")
+		body.position = Vector3(x, sy, 0.0)
+		root.add_child(body)
+		_barrel(root, Vector3(x, sy, -0.85 * s), 0.075 * s, 1.5 * s, W_BLACK,
+			label + "ShoulderCannonBarrel")
+		var brake := _cyl(0.1 * s, 0.22 * s, W_GUNMETAL, label + "ShoulderCannonBrake")
+		brake.position = Vector3(x, sy, -1.55 * s)
+		brake.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+		root.add_child(brake)
+		_muzzle_marker(root, Vector3(x, sy, -1.68 * s), label + "ShoulderMuzzle")
+	elif stype == "rockets":
+		var pod := _box(Vector3(0.5 * s, 0.42 * s, 0.85 * s), dark, label + "RocketPod")
+		pod.position = Vector3(x, sy, 0.0)
+		root.add_child(pod)
+		for i in 4:
+			var tube := _cyl(0.055 * s, 0.32 * s, W_GUNMETAL, label + "RocketTube%d" % i)
+			tube.position = Vector3(x + (-0.13 + 0.26 * float(i % 2)) * s,
+				sy + (0.09 if i < 2 else -0.09) * s, -0.6 * s)
+			tube.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+			root.add_child(tube)
+		_muzzle_marker(root, Vector3(x, sy, -0.78 * s), label + "ShoulderMuzzle")
 
 
 ## 构建单侧手臂（含武器外形），side：-1 左 / +1 右。

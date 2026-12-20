@@ -263,6 +263,69 @@
         "back_hammer": true,
         "frame_style": "gundam"
       }
+    },
+    {
+      "id": "shoulder_empty",
+      "name": "空挂架",
+      "slot": "shoulder",
+      "description": "不挂载肩部武器，保持机体轻便。",
+      "stats": {
+        "armor_max": 0.0
+      },
+      "weapon": {},
+      "visual": {
+        "shoulder_type": "none"
+      }
+    },
+    {
+      "id": "shoulder_cannon",
+      "name": "重型肩炮",
+      "slot": "shoulder",
+      "description": "肩部重炮，单发高伤害与溅射范围，但冷却时间很长。",
+      "stats": {
+        "armor_max": 20.0
+      },
+      "weapon": {
+        "weapon_name": "肩炮",
+        "damage": 90.0,
+        "fire_interval": 6.0,
+        "mag_size": 1,
+        "reload_time": 6.0,
+        "range": 160.0,
+        "impact_radius": 1.2,
+        "splash_radius": 4.0,
+        "auto_fire": false,
+        "lock_on": false,
+        "salvo": 0
+      },
+      "visual": {
+        "shoulder_type": "cannon"
+      }
+    },
+    {
+      "id": "shoulder_rockets",
+      "name": "多联火箭炮",
+      "slot": "shoulder",
+      "description": "可多重锁定的火箭炮，每次齐射 12 枚追踪火箭；需要先锁定目标。",
+      "stats": {
+        "armor_max": 20.0
+      },
+      "weapon": {
+        "weapon_name": "火箭炮",
+        "damage": 35.0,
+        "fire_interval": 8.0,
+        "mag_size": 1,
+        "reload_time": 8.0,
+        "range": 120.0,
+        "impact_radius": 1.0,
+        "splash_radius": 2.5,
+        "auto_fire": false,
+        "lock_on": true,
+        "salvo": 12
+      },
+      "visual": {
+        "shoulder_type": "rockets"
+      }
     }
   ]
 }

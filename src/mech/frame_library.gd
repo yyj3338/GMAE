@@ -19,6 +19,8 @@ const FRAMES := [
 			"right_arm": "arm_autocannon",
 			"legs": "legs_biped",
 			"backpack": "pack_thruster",
+			"left_shoulder": "shoulder_empty",
+			"right_shoulder": "shoulder_empty",
 		},
 	},
 	{
@@ -31,18 +33,22 @@ const FRAMES := [
 			"right_arm": "arm_cannon",
 			"legs": "legs_biped",
 			"backpack": "pack_ammo",
+			"left_shoulder": "shoulder_cannon",
+			"right_shoulder": "shoulder_cannon",
 		},
 	},
 	{
 		"id": "gundam",
 		"name": "蓝白高达",
-		"description": "修长腰身、厚重肩甲、蓝色天线与绿色发光眼，背部黑色机械锤，双手光束步枪。",
+		"description": "修长腰身、厚重肩甲、蓝色天线与绿色发光眼，背部黑色机械锤，双手光束步枪，左肩多联火箭炮、右肩重型肩炮。",
 		"loadout": {
 			"torso": "torso_gundam",
 			"left_arm": "arm_gundam",
 			"right_arm": "arm_gundam",
 			"legs": "legs_gundam",
 			"backpack": "pack_gundam",
+			"left_shoulder": "shoulder_rockets",
+			"right_shoulder": "shoulder_cannon",
 		},
 	},
 ]

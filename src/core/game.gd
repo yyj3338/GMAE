@@ -7,13 +7,15 @@ extends Node
 ## 阶段枚举：MENU / LOBBY / MISSION / RESULT。
 enum Phase { MENU, LOBBY, MISSION, RESULT }
 
-## 默认装配，五槽位，与共享契约一致。
+## 默认装配，七槽位（新增左右肩部装备），与共享契约一致。
 const DEFAULT_LOADOUT := {
 	"torso": "torso_ranger",
 	"left_arm": "arm_autocannon",
 	"right_arm": "arm_autocannon",
 	"legs": "legs_biped",
 	"backpack": "pack_thruster",
+	"left_shoulder": "shoulder_empty",
+	"right_shoulder": "shoulder_empty",
 }
 
 signal phase_changed(phase: int)

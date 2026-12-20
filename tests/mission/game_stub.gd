@@ -13,6 +13,8 @@ const DEFAULT_LOADOUT := {
 	"right_arm": "arm_autocannon",
 	"legs": "legs_biped",
 	"backpack": "pack_thruster",
+	"left_shoulder": "shoulder_empty",
+	"right_shoulder": "shoulder_empty",
 }
 
 signal phase_changed(phase: int)

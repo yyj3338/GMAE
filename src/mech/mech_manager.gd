@@ -268,7 +268,8 @@ func _physics_process(delta: float) -> void:
 
 
 ## 处理本地武器输入：契约 fire_right（鼠标左键）→ 右臂、
-## fire_left（鼠标右键）→ 左臂、reload（R 边沿）→ 双侧装填。
+## fire_left（鼠标右键）→ 左臂、reload（R 边沿）→ 双侧装填、
+## shoulder_left（1）/ shoulder_right（2）→ 肩部武器（锁定型为切换锁定 / 再按齐射）。
 func _handle_weapon_input(mech: Mech) -> void:
 	# fire_right / fire_left 是动作（鼠标左 / 右键），避免绕过输入映射。
 	if _action_pressed("fire_right"):
@@ -284,6 +285,75 @@ func _handle_weapon_input(mech: Mech) -> void:
 	if _action_just_pressed("reload") and mech.is_authority:
 		reload(mech, "right")
 		reload(mech, "left")
+	# 肩部武器：1 = 左肩，2 = 右肩。
+	if _action_just_pressed("shoulder_left"):
+		_shoulder_press(mech, "left")
+	if _action_just_pressed("shoulder_right"):
+		_shoulder_press(mech, "right")
+
+
+## 肩部武器按键处理（主机本地执行 / 客户端转发给主机）。
+func _shoulder_press(mech: Mech, side: String) -> void:
+	if mech.is_authority:
+		_host_shoulder_press(mech, side)
+	else:
+		_request_shoulder_remote(mech, side)
+
+
+## 主机端处理肩部开火：锁定型武器第一次按下进入锁定，再次按下齐射；普通肩炮直接开火。
+func _host_shoulder_press(mech: Mech, side: String) -> void:
+	var st: Dictionary = mech.get_shoulder_state(side)
+	if st.is_empty() or int(st.get("mag_size", 0)) <= 0:
+		return
+	if bool(st.get("lock_on", false)):
+		if mech.shoulder_lock_side == side:
+			# 再次按下：齐射锁定目标（无锁定则朝准星齐射）。
+			var targets: Array = mech.get_locked_shoulder_targets()
+			var weapon := mech.try_fire_shoulder(side)
+			if weapon.is_empty():
+				return
+			mech.fire_shoulder_salvo(weapon, side, targets)
+			mech.cancel_shoulder_lock()
+			mech.sync_weapon_state()
+		else:
+			mech.begin_shoulder_lock(side)
+	else:
+		var weapon2 := mech.try_fire_shoulder(side)
+		if weapon2.is_empty():
+			return
+		mech.resolve_shot(weapon2)
+		mech.sync_weapon_state()
+
+
+## 客户端向主机发送肩部开火请求（多重锁定由主机按瞄准方向齐射）。
+func _request_shoulder_remote(mech: Mech, side: String) -> void:
+	if multiplayer == null or not multiplayer.has_multiplayer_peer():
+		return
+	if multiplayer.get_peers().size() == 0:
+		return
+	rpc_id(1, "rpc_shoulder_request", mech.get_peer_id(), side,
+		mech.get_aim_point(), mech.get_fire_direction())
+
+
+## 主机接收客户端肩部开火请求。
+@rpc("any_peer", "call_remote")
+func rpc_shoulder_request(_peer_id: int, side: String, origin: Vector3, direction: Vector3) -> void:
+	if not mechs.has(_peer_id):
+		return
+	var mech: Mech = mechs[_peer_id]
+	if not is_instance_valid(mech) or not mech.is_authority or not mech.is_alive():
+		return
+	var st: Dictionary = mech.get_shoulder_state(side)
+	if st.is_empty() or int(st.get("mag_size", 0)) <= 0:
+		return
+	var weapon := mech.try_fire_shoulder(side)
+	if weapon.is_empty():
+		return
+	if bool(st.get("lock_on", false)):
+		mech.fire_shoulder_salvo(weapon, side, [], origin, direction)
+	else:
+		mech.resolve_shot(weapon, origin, direction)
+	mech.sync_weapon_state()
 
 
 ## 本地 / 主机端开火（主机权威）。
@@ -313,7 +383,7 @@ func _request_fire_remote(mech: Mech, side: String) -> void:
 	if multiplayer.get_peers().size() == 0:
 		return
 	rpc_id(1, "rpc_fire_request", mech.get_peer_id(), side,
-		mech.get_aim_point(), mech.get_aim_direction())
+		mech.get_aim_point(), mech.get_fire_direction())
 
 
 ## 主机接收客户端开火意图。sender 作为源 peer id 校验。
@@ -334,22 +404,15 @@ func rpc_fire_request(_peer_id: int, side: String, origin: Vector3, direction: V
 ## 本机拥有者输入与物理意图。
 func _control_local(mech: Mech, delta: float) -> void:
 	if not mech.can_receive_input():
+		# 未捕获鼠标时也不应残留移动输入（避免松开输入仍滑行）。
 		return
-	# 飞行切换（fly_toggle，F 边沿触发）。
-	if _action_just_pressed("fly_toggle"):
-		mech.set_flying(not mech.flying)
 	# 水平移动意图（相对机甲朝向）。
-	mech.set_sprint(_action_pressed("sprint_boost"))
 	mech.set_wish(_move_wish())
-	if mech.flying:
-		# 飞行时 jump 上升、descend 下降（保持按住）。
-		var up := 1.0 if _action_pressed("jump") else 0.0
-		var down := 1.0 if _action_pressed("descend") else 0.0
-		mech.set_fly_thrust(up - down)
-	else:
-		mech.set_fly_thrust(0.0)
-		if _action_just_pressed("jump"):
-			mech.request_jump()
+	# Shift：冲刺 / 加速（Mech 内部处理惯性、短时冲刺与冷却）。
+	mech.set_sprint(_action_pressed("sprint_boost"))
+	# 长按空格：消耗燃料上升 / 起飞；按住 Ctrl：空中驻留。
+	mech.set_jump_held(_action_pressed("jump"))
+	mech.set_hover_held(_action_pressed("descend"))
 	# 远端变换同步（拥有者 -> 所有端）。
 	_sync_acc += delta
 	if _sync_acc >= SYNC_INTERVAL:

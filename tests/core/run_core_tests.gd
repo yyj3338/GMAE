@@ -34,6 +34,8 @@ func _test_default_loadout() -> void:
 		"right_arm": "arm_autocannon",
 		"legs": "legs_biped",
 		"backpack": "pack_thruster",
+		"left_shoulder": "shoulder_empty",
+		"right_shoulder": "shoulder_empty",
 	}
 	_check(Game.DEFAULT_LOADOUT == expected, "DEFAULT_LOADOUT 与契约不一致")
 	var copy := Game.default_loadout()

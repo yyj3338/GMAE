@@ -122,6 +122,8 @@ func _process(delta: float) -> void:
 	_update_aim_toggle()
 	# 锁定目标每帧重新计算（敌人会移动）。
 	var locked := _update_lock()
+	# 把自瞄状态写入机甲：开启自瞄后子弹朝锁定目标集中。
+	mech.set_auto_aim(_aim_enabled, _locked_target)
 	if locked != _last_locked:
 		_last_locked = locked
 		queue_redraw()
@@ -223,7 +225,8 @@ func _draw() -> void:
 		return
 	var cx := size.x * 0.5
 	var cy := size.y * 0.5
-	var pitch_deg := rad_to_deg(mech._pitch)
+	# 直接读取相机实际俯仰（视角变化立即反映到俯仰梯）。
+	var pitch_deg := _camera_pitch_deg()
 	var heading := _heading_deg()
 	# 顶部/底部细遮罩（提高绿色文字在浅色天空/地面上的可读性）。
 	_draw_masks()
@@ -242,6 +245,8 @@ func _draw() -> void:
 	# 自瞄锁定框。
 	if _locked_target != null and is_instance_valid(_locked_target):
 		_draw_lock(cx, cy)
+	# 肩部多重锁定红色方框（带武器名与锁定进度）。
+	_draw_shoulder_locks()
 	# 燃料（底部中央）。
 	_draw_fuel(cx)
 	# 武器状态（底部左右）。
@@ -331,7 +336,18 @@ func _gtext(font: Font, pos: Vector2, text: String, fs: int, col: Color,
 	draw_string(font, pos, text, align, -1.0, fs, col)
 
 
-## 俯仰梯：随相机俯仰上下移动的刻度线，带中心缺口与角度标注。
+## 相机实际俯仰角（度，抬头为正）。
+func _camera_pitch_deg() -> float:
+	var cam := _camera()
+	if cam != null:
+		var fwd := -cam.global_transform.basis.z
+		return rad_to_deg(asin(clampf(fwd.y, -1.0, 1.0)))
+	if mech != null:
+		return rad_to_deg(mech._pitch)
+	return 0.0
+
+
+## 俯仰梯：随相机俯仰上下移动的刻度线，带中心缺口与带符号角度标注。
 func _draw_pitch_ladder(cx: float, cy: float, pitch_deg: float) -> void:
 	var font := get_theme_default_font()
 	for p in [-30, -20, -10, 0, 10, 20, 30]:
@@ -350,10 +366,12 @@ func _draw_pitch_ladder(cx: float, cy: float, pitch_deg: float) -> void:
 		# 两端小刻度。
 		_gline(Vector2(cx - half, y), Vector2(cx - half, y + 6.0), COL_HUD, 1.0)
 		_gline(Vector2(cx + half, y), Vector2(cx + half, y + 6.0), COL_HUD, 1.0)
-		# 角度标注（地平线不标）。
+		# 带符号角度标注（地平线不标）。
 		if p != 0:
-			var label := "%d" % absi(int(p))
+			var label := "%+d" % int(p)
 			_gtext(font, Vector2(cx + half + 8.0, y + 5.0), label, 12, COL_HUD)
+	# 当前俯仰数值（明显随视角变化）。
+	_gtext(font, Vector2(22.0, 204.0), "PITCH %+d" % int(round(pitch_deg)), 13, COL_HUD_BRIGHT)
 
 
 ## 顶部航向刻度带：显示当前航向附近 ±45° 的刻度，中心小三角指示当前航向。
@@ -421,6 +439,51 @@ func _draw_crosshair(cx: float, cy: float) -> void:
 	_gline(Vector2(cx, cy - gap), Vector2(cx, cy - gap - arm), col, 1.2)
 	_gline(Vector2(cx, cy + gap), Vector2(cx, cy + gap + arm), col, 1.2)
 	draw_circle(Vector2(cx, cy), 1.4, col)
+
+
+## 肩部多重锁定：对候选 / 已锁定敌人画红色方框；方框右下角显示武器名。
+func _draw_shoulder_locks() -> void:
+	if mech == null or not is_instance_valid(mech):
+		return
+	if mech.shoulder_lock_side == "" or mech.lock_candidates.is_empty():
+		return
+	var cam := _camera()
+	if cam == null:
+		return
+	var side: String = str(mech.shoulder_lock_side)
+	var st: Dictionary = mech.get_shoulder_state(side)
+	var wname: String = str(st.get("weapon_name", ""))
+	if wname == "":
+		wname = "火箭炮"
+	var font := get_theme_default_font()
+	var red := Color(1.0, 0.25, 0.2, 0.95)
+	var red_dim := Color(1.0, 0.3, 0.25, 0.5)
+	for c in mech.lock_candidates:
+		var node = c.get("node")
+		if node == null or not is_instance_valid(node) or not (node is Node3D):
+			continue
+		var world: Vector3 = (node as Node3D).global_position
+		var scr: Vector2 = cam.unproject_position(world)
+		# 已锁定但移出视野的目标也贴在屏幕边缘显示（方框不消失）。
+		scr.x = clampf(scr.x, 30.0, size.x - 30.0)
+		scr.y = clampf(scr.y, 30.0, size.y - 30.0)
+		var locked: bool = bool(c.get("locked", false))
+		var progress: float = clampf(float(c.get("progress", 0.0)), 0.0, 1.0)
+		var half := 23.0
+		var col := red if locked else red_dim
+		# 四角方框。
+		for corner in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+			var p: Vector2 = scr + corner * half
+			_gline(p, p - Vector2(corner.x * 11.0, 0.0), col, 1.4)
+			_gline(p, p - Vector2(0.0, corner.y * 11.0), col, 1.4)
+		# 锁定进度：底边一条红色进度条。
+		var by := scr.y + half + 6.0
+		_gline(Vector2(scr.x - half, by), Vector2(scr.x + half, by), red_dim, 1.0)
+		if progress > 0.0:
+			_gline(Vector2(scr.x - half, by), Vector2(scr.x - half + half * 2.0 * progress, by),
+				red, 2.0)
+		# 方框右下角小字：武器名。
+		_gtext(font, Vector2(scr.x + half - 52.0, scr.y + half + 20.0), wname, 11, col)
 
 
 ## 锁定框：四角括号 + 中心连线 + 距离标注。

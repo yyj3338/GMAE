@@ -32,6 +32,26 @@ const FLIGHT_Y_LIMIT := 38.0
 ## 橙色识别条颜色。
 const ACCENT := Color(1.0, 0.478, 0.102)
 
+## ---- 移动物理参数（惯性 / 滑行 / 飞行 / 冲刺）----
+## 下落速度上限（下落会越来越快，直到该上限）。
+const FALL_SPEED_MAX := 42.0
+## 地面加速度与无输入时的滑行减速（较低，形成“滑冰”惯性）。
+const GROUND_ACCEL := 24.0
+const GROUND_FRICTION := 4.5
+## 空中水平加速度与阻尼。
+const AIR_ACCEL := 10.0
+const AIR_FRICTION := 1.2
+## 长按空格上升的加速度 / 最大上升速度 / 起飞离地速度。
+const THRUST_ACCEL := 30.0
+const CLIMB_SPEED_MAX := 9.0
+const LIFT_SPEED := 5.0
+## 按住 Ctrl 驻留时的垂直修正加速度。
+const HOVER_ACCEL := 24.0
+## Shift 冲刺：初始倍率、持续时间、冷却。
+const DASH_SPEED_MULT := 2.4
+const DASH_TIME := 0.55
+const DASH_COOLDOWN := 0.9
+
 ## 网络 peer id（0 表示未分配）。
 var peer_id: int = 0
 ## 当前配装（槽位 -> 零件 id）。
@@ -66,6 +86,18 @@ var _input_disabled := false
 var _fly_thrust: float = 0.0
 ## 冲刺意图（地面移动加速）。
 var _sprint := false
+## 长按空格（上升）/ 按住 Ctrl（驻留）的输入意图。
+var _jump_held := false
+var _hover_held := false
+## 冲刺（短时加速）剩余时间与冷却，上一帧 Shift 状态（用于边沿触发）。
+var _dash_time := 0.0
+var _dash_cooldown := 0.0
+var _prev_sprint := false
+## 本帧是否在喷射（上升 / 驻留），用于燃料消耗与落地回复判定。
+var _thrusting := false
+## 自瞄：开启时子弹朝锁定目标集中（目标由座舱 HUD 写入）。
+var auto_aim_enabled := false
+var auto_aim_target_obj: Object = null
 ## 水平移动意图（机甲本地空间，x = 左右、y = 前后）。
 var _wish := Vector2.ZERO
 ## 机身视觉根（第一人称下隐藏，避免穿模）。
@@ -87,6 +119,16 @@ var _pitch: float = 0.0
 ## ---- 武器状态（左右臂，主机追踪，随 player_status_changed 同步）----
 ## "right" / "left" -> { ammo, mag_size, reloading, reload_remaining, cooldown_remaining }
 var weapon_state := {}
+## 肩部武器状态（"left"/"right"），结构与 weapon_state 类似（本地/主机）。
+var shoulder_state := {}
+## 当前处于多重锁定模式的肩部（"" 表示未开启）。
+var shoulder_lock_side := ""
+## 多重锁定候选：{ "node": Node, "progress": float, "locked": bool }，最多 12 个锁定目标。
+var lock_candidates: Array = []
+## 多重锁定所需时间（秒）。
+const LOCK_TIME := 0.9
+## 最多锁定目标数。
+const LOCK_MAX := 12
 ## 是否为主机权威（网络运行中主机为 true，客户端为 false；无网络为 true）。
 var is_authority: bool = true
 
@@ -229,29 +271,62 @@ func set_loadout(new_loadout: Dictionary) -> void:
 	_init_weapon_state()
 	if armor <= 0.0 or armor > armor_max:
 		armor = armor_max
+	# 生成 / 换装时燃料加满（否则初始为 0，且现在只有落地才回复，无法起飞）。
+	if fuel_max > 0.0 and (fuel <= 0.0 or fuel > fuel_max):
+		fuel = fuel_max
 	build_body()
 
 
-## 初始化左右武器状态（弹匣满、无装填、无冷却）。
+## 初始化左右臂 / 左右肩武器状态（弹匣满、无装填、无冷却）。
 func _init_weapon_state() -> void:
 	weapon_state = {}
 	for side in ["right", "left"]:
-		var w: Dictionary = stats.get(side + "_weapon", {})
-		var mag: int = int(w.get("mag_size", 0))
-		weapon_state[side] = {
-			"ammo": mag,
-			"mag_size": mag,
-			"reloading": false,
-			"reload_remaining": 0.0,
-			"cooldown_remaining": 0.0,
-			"reload_time": float(w.get("reload_time", 0.0)),
-			"fire_interval": float(w.get("fire_interval", 0.2)),
-			"damage": float(w.get("damage", 0.0)),
-			"range": float(w.get("range", 0.0)),
-			"impact_radius": float(w.get("impact_radius", 0.0)),
-			"splash_radius": float(w.get("splash_radius", 0.0)),
-			"weapon_name": str(w.get("weapon_name", "")),
-		}
+		weapon_state[side] = _make_weapon_state(stats.get(side + "_weapon", {}), false)
+	shoulder_state = {}
+	for side in ["left", "right"]:
+		shoulder_state[side] = _make_weapon_state(stats.get(side + "_shoulder_weapon", {}), true)
+	shoulder_lock_side = ""
+	lock_candidates.clear()
+
+
+## 由武器数据构建一份武器状态字典。
+func _make_weapon_state(w: Dictionary, is_shoulder: bool) -> Dictionary:
+	var mag: int = int(w.get("mag_size", 0))
+	var st := {
+		"ammo": mag,
+		"mag_size": mag,
+		"reloading": false,
+		"reload_remaining": 0.0,
+		"cooldown_remaining": 0.0,
+		"reload_time": float(w.get("reload_time", 0.0)),
+		"fire_interval": float(w.get("fire_interval", 0.2)),
+		"damage": float(w.get("damage", 0.0)),
+		"range": float(w.get("range", 0.0)),
+		"impact_radius": float(w.get("impact_radius", 0.0)),
+		"splash_radius": float(w.get("splash_radius", 0.0)),
+		"weapon_name": str(w.get("weapon_name", "")),
+	}
+	if is_shoulder:
+		st["lock_on"] = bool(w.get("lock_on", false))
+		st["salvo"] = int(w.get("salvo", 0))
+	return st
+
+
+## 取某侧肩部武器状态（"left" / "right"）。
+func get_shoulder_state(side: String) -> Dictionary:
+	return shoulder_state.get(side, {})
+
+
+## 生成 HUD / 调试用肩部武器状态。
+func get_shoulder_status(side: String) -> Dictionary:
+	var st: Dictionary = shoulder_state.get(side, {})
+	return {
+		"name": st.get("weapon_name", ""),
+		"ammo": int(st.get("ammo", 0)),
+		"mag_size": int(st.get("mag_size", 0)),
+		"reloading": bool(st.get("reloading", false)),
+		"lock_on": bool(st.get("lock_on", false)),
+	}
 
 
 ## 取某侧武器状态（"right" / "left"）。
@@ -270,14 +345,21 @@ func get_weapon_status(side: String) -> Dictionary:
 	}
 
 
-## 主机端推进武器冷却与装填计时；装填完成补满弹匣。
-## 返回 { right: 状态变化?, left: 状态变化? } 或用 changed 标记。
+## 主机端推进臂部 / 肩部武器冷却与装填计时；装填完成补满弹匣。
 func tick_weapon(delta: float) -> bool:
 	if not is_authority or not alive:
 		return false
+	var changed := _tick_state_map(weapon_state, delta)
+	if _tick_state_map(shoulder_state, delta):
+		changed = true
+	return changed
+
+
+## 推进一组武器状态（冷却 / 装填 / 打空自动换弹）。
+func _tick_state_map(states: Dictionary, delta: float) -> bool:
 	var changed := false
-	for side in weapon_state.keys():
-		var st: Dictionary = weapon_state[side]
+	for side in states.keys():
+		var st: Dictionary = states[side]
 		# 冷却。
 		if float(st.get("cooldown_remaining", 0.0)) > 0.0:
 			st["cooldown_remaining"] = maxf(0.0, float(st["cooldown_remaining"]) - delta)
@@ -295,6 +377,35 @@ func tick_weapon(delta: float) -> bool:
 			st["reload_remaining"] = float(st.get("reload_time", 0.0))
 			changed = true
 	return changed
+
+
+## 主机端判定肩部武器是否可开火；若可，扣弹匣并设冷却。返回武器数据（空表示不可开火）。
+func try_fire_shoulder(side: String) -> Dictionary:
+	var st: Dictionary = shoulder_state.get(side, {})
+	if not alive or not is_authority or st.is_empty():
+		return {}
+	if int(st.get("mag_size", 0)) <= 0:
+		return {}
+	if bool(st.get("reloading", false)):
+		return {}
+	if float(st.get("cooldown_remaining", 0.0)) > 0.0:
+		return {}
+	if int(st.get("ammo", 0)) <= 0:
+		return {}
+	st["ammo"] = int(st["ammo"]) - 1
+	st["cooldown_remaining"] = float(st.get("fire_interval", 6.0))
+	return {
+		"damage": float(st.get("damage", 0.0)),
+		"range": float(st.get("range", 0.0)),
+		"impact_radius": float(st.get("impact_radius", 0.0)),
+		"splash_radius": float(st.get("splash_radius", 0.0)),
+		"weapon_name": str(st.get("weapon_name", "")),
+		"mag_size": int(st.get("mag_size", 0)),
+		"side": "left_shoulder" if side == "left" else "right_shoulder",
+		"shoulder": side,
+		"lock_on": bool(st.get("lock_on", false)),
+		"salvo": int(st.get("salvo", 0)),
+	}
 
 
 ## 主机端判定是否可开火；若可，扣弹匣并设冷却。返回 (是否可开火, 武器数据)。
@@ -617,12 +728,22 @@ func set_wish(wish: Vector2) -> void:
 	_wish = wish
 
 
-## 设置飞行垂直推力意图（+1 升、-1 降、0 无）。
+## 设置垂直输入：jump_held = 长按空格上升（耗油起飞），hover_held = 按住 Ctrl 驻留。
+func set_jump_held(held: bool) -> void:
+	_jump_held = held
+
+
+## 设置驻留输入（按住 Ctrl）。
+func set_hover_held(held: bool) -> void:
+	_hover_held = held
+
+
+## 兼容旧接口：垂直推力由空格/Ctrl 实时驱动，这里保留字段。
 func set_fly_thrust(thrust: float) -> void:
 	_fly_thrust = clamp(thrust, -1.0, 1.0)
 
 
-## 设置冲刺意图。
+## 设置冲刺意图（Shift 按住加速；按下边沿触发短时冲刺）。
 func set_sprint(sprint: bool) -> void:
 	_sprint = sprint
 
@@ -632,30 +753,26 @@ func has_remote_transform() -> bool:
 	return _remote_active
 
 
-## 请求跳跃（仅地面且非飞行）。返回是否成功起跳。
+## 请求跳跃（地面时给一个起跳初速；空中上升由长按空格持续驱动）。
 func request_jump() -> bool:
-	if flying or not is_on_floor():
+	if not is_on_floor():
 		return false
-	velocity.y = stats.get("jump_velocity", 9.0)
+	velocity.y = maxf(velocity.y, float(stats.get("jump_velocity", 8.0)))
 	return true
 
 
-## 切换飞行模式。燃料耗尽时自动退出飞行。
+## 兼容旧接口：飞行由空格/Ctrl 实时驱动；关闭时清空垂直输入。
 func set_flying(enable: bool) -> void:
+	flying = enable
 	if not enable:
-		flying = false
+		_jump_held = false
+		_hover_held = false
 		_fly_thrust = 0.0
-		return
-	if fuel <= 0.0:
-		flying = false
-		return
-	flying = true
 
 
-## 每帧物理：重力、移动、飞行与燃料（仅本机拥有者）。
-## 每帧更新机体外观姿态：冲刺移动时半蹲前倾（半蹲 = 机身略微下沉前倾）。
-## 本机第一人称机身隐藏；其他端可见该姿态。
+## 每帧更新机体外观姿态（冲刺时半蹲前倾）与多重锁定进度。
 func _process(delta: float) -> void:
+	update_shoulder_lock(delta)
 	if _body == null or not is_instance_valid(_body):
 		return
 	var moving: bool = _wish.length() > 0.01
@@ -670,71 +787,321 @@ func _process(delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if not alive or not _locally_owned:
 		return
-	_update_fuel(delta)
-	var gravity: float = 9.8 * stats.get("gravity_scale", 1.0)
-	if flying:
-		_move_flying(delta, gravity)
+	var gravity: float = 9.8 * float(stats.get("gravity_scale", 1.0))
+	# 冲刺边沿：Shift 按下且当前有方向输入时触发短时冲刺；冷却防止连按。
+	_dash_cooldown = maxf(0.0, _dash_cooldown - delta)
+	if _sprint and not _prev_sprint and _dash_cooldown <= 0.0 and _wish.length() > 0.01:
+		_start_dash()
+	_prev_sprint = _sprint
+	if _dash_time > 0.0:
+		_dash_time = maxf(0.0, _dash_time - delta)
+	# 垂直：长按空格消耗燃料上升；Ctrl 驻留；否则受重力（下落会越来越快，有上限）。
+	_thrusting = false
+	if _jump_held and fuel > 0.0:
+		_thrusting = true
+		velocity.y = minf(velocity.y + THRUST_ACCEL * delta, CLIMB_SPEED_MAX)
+		if is_on_floor():
+			velocity.y = maxf(velocity.y, LIFT_SPEED)
+	elif _hover_held and not is_on_floor() and fuel > 0.0:
+		_thrusting = true
+		velocity.y = move_toward(velocity.y, 0.0, HOVER_ACCEL * delta)
 	else:
-		_move_ground(delta, gravity)
-
-
-func _move_ground(delta: float, gravity: float) -> void:
-	var speed: float = stats.get("walk_speed", 5.0)
-	if _sprint:
-		speed *= stats.get("boost_multiplier", 1.0)
-	# wish.y = -1 表示向前（机甲本地 -Z），wish.x = +1 表示向右（本地 +X）。
-	# CharacterBody3D.velocity 是全局空间，必须乘机甲朝向（basis）才能相对朝向移动。
-	var local_dir := Vector3(_wish.x, 0.0, _wish.y)
-	var world_dir := Vector3.ZERO
-	if local_dir.length() > 0.0:
-		world_dir = global_transform.basis * local_dir.normalized()
-		world_dir.y = 0.0
-		if world_dir.length_squared() > 0.0001:
-			world_dir = world_dir.normalized() * speed
-		else:
-			world_dir = Vector3.ZERO
-	velocity.x = world_dir.x
-	velocity.z = world_dir.z
-	velocity.y -= gravity * delta
+		velocity.y -= gravity * delta
+		velocity.y = maxf(velocity.y, -FALL_SPEED_MAX)
+	# 水平：带加速度与惯性的移动（地面滑行 / 空中控制）。
+	_apply_horizontal(delta)
+	# 飞行高度上限。
+	if global_position.y > FLIGHT_Y_LIMIT:
+		global_position.y = FLIGHT_Y_LIMIT
+		velocity.y = minf(velocity.y, 0.0)
+	# 驻留：空中按住 Ctrl 时水平也快速刹停（保持驻留）。
+	if _hover_held and not is_on_floor() and fuel > 0.0:
+		velocity.x = move_toward(velocity.x, 0.0, HOVER_ACCEL * delta)
+		velocity.z = move_toward(velocity.z, 0.0, HOVER_ACCEL * delta)
 	move_and_slide()
+	# 当前是否在空中（供 HUD 状态与测试观察）。
+	flying = not is_on_floor()
+	_update_fuel(delta)
 
 
-func _move_flying(delta: float, gravity: float) -> void:
-	var speed: float = stats.get("flight_speed", 10.0)
-	var boost: float = stats.get("boost_multiplier", 1.0)
-	# Shift 在飞行中作为加速。
-	if _sprint:
-		speed *= boost
+## 触发短时冲刺：沿当前方向给一个瞬时高初速，随后速度衰减回正常。
+func _start_dash() -> void:
+	_dash_time = DASH_TIME
+	_dash_cooldown = DASH_COOLDOWN
 	var local_dir := Vector3(_wish.x, 0.0, _wish.y)
-	var world_dir := Vector3.ZERO
-	if local_dir.length() > 0.0:
-		world_dir = global_transform.basis * local_dir.normalized()
+	if local_dir.length_squared() < 0.0001:
+		return
+	var world_dir := global_transform.basis * local_dir.normalized()
+	world_dir.y = 0.0
+	if world_dir.length_squared() < 0.0001:
+		return
+	world_dir = world_dir.normalized()
+	var base_speed: float = stats.get("walk_speed", 5.0) if is_on_floor() else stats.get("flight_speed", 10.0)
+	var dash_speed: float = base_speed * DASH_SPEED_MULT
+	velocity.x = world_dir.x * dash_speed
+	velocity.z = world_dir.z * dash_speed
+
+
+## 水平移动（带惯性）：速度平滑逼近目标速度；无输入时缓慢滑停（滑冰感）。
+func _apply_horizontal(delta: float) -> void:
+	var on_floor := is_on_floor()
+	var base_speed: float = stats.get("walk_speed", 5.0) if on_floor else stats.get("flight_speed", 10.0)
+	if _sprint:
+		base_speed *= float(stats.get("boost_multiplier", 1.0))
+	# 冲刺倍率：冲刺期间从 DASH_SPEED_MULT 线性回落到 1。
+	var dash_mult := 1.0
+	if _dash_time > 0.0:
+		dash_mult = lerpf(DASH_SPEED_MULT, 1.0, 1.0 - (_dash_time / DASH_TIME))
+	var local_dir := Vector3(_wish.x, 0.0, _wish.y)
+	var target := Vector2.ZERO
+	if local_dir.length_squared() > 0.0001:
+		var world_dir := global_transform.basis * local_dir.normalized()
 		world_dir.y = 0.0
 		if world_dir.length_squared() > 0.0001:
 			world_dir = world_dir.normalized()
-	velocity.x = world_dir.x * speed
-	velocity.z = world_dir.z * speed
-	velocity.y = _fly_thrust * speed
-	# 飞行高度上限，避免无限上升。
-	if global_position.y > FLIGHT_Y_LIMIT:
-		global_position.y = FLIGHT_Y_LIMIT
-		velocity.y = 0.0
-	move_and_slide()
+			target = Vector2(world_dir.x, world_dir.z) * base_speed * dash_mult
+	var horiz := Vector2(velocity.x, velocity.z)
+	var accel := GROUND_ACCEL if on_floor else AIR_ACCEL
+	if target.length_squared() > 0.0001:
+		horiz = horiz.move_toward(target, accel * delta)
+	else:
+		horiz = horiz.move_toward(Vector2.ZERO, (GROUND_FRICTION if on_floor else AIR_FRICTION) * delta)
+	velocity.x = horiz.x
+	velocity.z = horiz.y
 
 
-## 更新燃料：飞行消耗、静止恢复。
+## 更新燃料：喷射（上升 / 驻留）消耗；只有落地后才回复。
 func _update_fuel(delta: float) -> void:
 	if fuel_max <= 0.0:
 		return
-	var burn: float = stats.get("fuel_burn", 0.0)
-	var regen: float = stats.get("fuel_regen", 0.0)
-	if flying:
+	var burn: float = float(stats.get("fuel_burn", 0.0))
+	var regen: float = float(stats.get("fuel_regen", 0.0))
+	if _thrusting:
 		fuel = maxf(0.0, fuel - burn * delta)
-		if fuel <= 0.0:
-			flying = false
-			_fly_thrust = 0.0
-	else:
+	elif is_on_floor():
 		fuel = minf(fuel_max, fuel + regen * delta)
+
+
+## ---- 自瞄（子弹集中锁定目标）与肩部多重锁定 ----
+
+## 由座舱 HUD 每帧写入自瞄状态；开启后子弹朝锁定目标集中。
+func set_auto_aim(enabled: bool, target: Object) -> void:
+	auto_aim_enabled = enabled
+	if enabled and target != null and is_instance_valid(target):
+		auto_aim_target_obj = target
+	else:
+		auto_aim_target_obj = null
+
+
+## 实际开火方向：自瞄开启且有有效目标时指向目标，否则用相机瞄准方向。
+func get_fire_direction() -> Vector3:
+	if auto_aim_enabled and auto_aim_target_obj != null \
+		and is_instance_valid(auto_aim_target_obj) and auto_aim_target_obj is Node3D:
+		var from := get_aim_point()
+		var to: Vector3 = (auto_aim_target_obj as Node3D).global_position
+		var d := to - from
+		if d.length_squared() > 0.01:
+			return d.normalized()
+	return get_aim_direction()
+
+
+## 取肩部枪口世界坐标（肩部特效 / 火箭起点）。
+func get_shoulder_muzzle(side: String) -> Vector3:
+	var node_name := "RightShoulderMuzzle" if side == "right" else "LeftShoulderMuzzle"
+	if _body != null and is_instance_valid(_body):
+		var muzzle := _body.get_node_or_null(node_name)
+		if muzzle is Node3D:
+			return (muzzle as Node3D).global_position
+	var offset := Vector3(1.15 if side == "right" else -1.15, 4.3, -0.4)
+	return global_transform * offset
+
+
+## 是否有正在进行中的多重锁定。
+func is_shoulder_locking() -> bool:
+	return shoulder_lock_side != ""
+
+
+## 进入 / 退出多重锁定模式（仅锁定型肩部武器）。
+func begin_shoulder_lock(side: String) -> bool:
+	var st: Dictionary = shoulder_state.get(side, {})
+	if st.is_empty() or not bool(st.get("lock_on", false)):
+		return false
+	if int(st.get("mag_size", 0)) <= 0:
+		return false
+	if bool(st.get("reloading", false)) or int(st.get("ammo", 0)) <= 0 \
+		or float(st.get("cooldown_remaining", 0.0)) > 0.0:
+		return false
+	shoulder_lock_side = side
+	lock_candidates.clear()
+	return true
+
+
+## 取消多重锁定并清除框。
+func cancel_shoulder_lock() -> void:
+	shoulder_lock_side = ""
+	lock_candidates.clear()
+
+
+## 已锁定目标列表（按锁定顺序，最多 12 个）。
+func get_locked_shoulder_targets() -> Array:
+	var out: Array = []
+	for c in lock_candidates:
+		if not bool(c.get("locked", false)):
+			continue
+		var n = c.get("node")
+		if n != null and is_instance_valid(n):
+			out.append(n)
+	return out
+
+
+## 每帧推进多重锁定：前方锥内的敌人出现红框并开始锁定；锁定完成后即使移开也保留。
+func update_shoulder_lock(delta: float) -> void:
+	if shoulder_lock_side == "":
+		return
+	var st: Dictionary = shoulder_state.get(shoulder_lock_side, {})
+	if st.is_empty() or bool(st.get("reloading", false)) or int(st.get("ammo", 0)) <= 0:
+		cancel_shoulder_lock()
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	var cam := _camera
+	var origin := cam.global_position if cam != null else get_aim_point()
+	var forward := _cam_forward()
+	var total_locked := 0
+	for c in lock_candidates:
+		if bool(c.get("locked", false)):
+			total_locked += 1
+	# 过滤无效节点 / 已离开锥且未锁定的候选。
+	var kept: Array = []
+	for c in lock_candidates:
+		var n = c.get("node")
+		if n == null or not is_instance_valid(n) or not (n is Node3D):
+			continue
+		if not bool(c.get("locked", false)):
+			var to_n: Vector3 = (n as Node3D).global_position - origin
+			if to_n.length_squared() < 0.01 \
+				or forward.angle_to(to_n.normalized()) > deg_to_rad(65.0):
+				continue
+		kept.append(c)
+	lock_candidates = kept
+	# 新候选进入前方锥：开始锁定进度。
+	if total_locked < LOCK_MAX:
+		for node in tree.get_nodes_in_group("enemy"):
+			if node == null or not is_instance_valid(node) or not (node is Node3D):
+				continue
+			if _has_lock_candidate(node):
+				continue
+			var to_n: Vector3 = (node as Node3D).global_position - origin
+			if to_n.length_squared() < 0.01 \
+				or forward.angle_to(to_n.normalized()) > deg_to_rad(65.0):
+				continue
+			if total_locked + get_pending_lock_count() >= LOCK_MAX:
+				break
+			lock_candidates.append({"node": node, "progress": 0.0, "locked": false})
+	# 推进锁定进度（只有红框内的候选才累计）。
+	for c in lock_candidates:
+		if bool(c.get("locked", false)):
+			continue
+		if total_locked >= LOCK_MAX:
+			break
+		c["progress"] = float(c.get("progress", 0.0)) + delta / LOCK_TIME
+		if float(c["progress"]) >= 1.0:
+			c["progress"] = 1.0
+			c["locked"] = true
+			total_locked += 1
+
+
+## 该节点是否已在锁定候选里。
+func _has_lock_candidate(node: Node) -> bool:
+	for c in lock_candidates:
+		if c.get("node") == node:
+			return true
+	return false
+
+
+## 尚未完成的候选数量。
+func get_pending_lock_count() -> int:
+	var n := 0
+	for c in lock_candidates:
+		if not bool(c.get("locked", false)):
+			n += 1
+	return n
+
+
+## 已锁定 / 候选总数。
+func get_lock_candidate_count() -> int:
+	return lock_candidates.size()
+
+
+## 相机前方（无相机时用机甲朝向）。
+func _cam_forward() -> Vector3:
+	if _camera != null:
+		return -_camera.global_transform.basis.z
+	return -global_transform.basis.z
+
+
+## 齐射火箭（主机权威）：按锁定目标分配 12 枚追踪火箭，无锁定时朝准星方向。
+## origin/direction 可覆盖起点与方向（客户端开火请求转发时使用）。
+func fire_shoulder_salvo(weapon: Dictionary, side: String, targets: Array,
+	origin: Vector3 = Vector3.INF, direction: Vector3 = Vector3.INF) -> Array:
+	var salvo: int = maxi(1, int(weapon.get("salvo", 12)))
+	var range_f: float = float(weapon.get("range", 120.0))
+	var damage: float = float(weapon.get("damage", 0.0))
+	var splash: float = float(weapon.get("splash_radius", 0.0))
+	var from := origin
+	if from == Vector3.INF:
+		from = get_shoulder_muzzle(side)
+	var aim_dir := direction
+	if aim_dir == Vector3.INF or aim_dir.length_squared() < 0.0001:
+		aim_dir = get_fire_direction()
+	var hits: Array = []
+	var valid_targets: Array = []
+	for t in targets:
+		if t != null and is_instance_valid(t) and t is Node3D:
+			valid_targets.append(t)
+	for i in salvo:
+		var target = valid_targets[i % valid_targets.size()] if valid_targets.size() > 0 else null
+		var hit_pos: Vector3
+		if target != null:
+			hit_pos = (target as Node3D).global_position
+			var dmg_obj: Object = target
+			if target.has_method("get_damageable"):
+				dmg_obj = target.get_damageable()
+			var died := false
+			if dmg_obj != null and dmg_obj.has_method("apply_damage"):
+				var res = dmg_obj.apply_damage(damage, hit_pos, Vector3.UP, peer_id, false)
+				died = bool(res) if typeof(res) == TYPE_BOOL else false
+			if splash > 0.0:
+				_apply_splash(hit_pos, splash, damage, target)
+			_emit_hit_confirmed(false, died, hit_pos)
+		else:
+			hit_pos = from + aim_dir * range_f
+		hits.append(hit_pos)
+	# 视觉：枪口火光 + 曳光 + 命中火花；RPC 同步到其他端。
+	_show_salvo_effects(side, hits)
+	if multiplayer != null and multiplayer.has_multiplayer_peer() \
+		and multiplayer.get_peers().size() > 0:
+		rpc("apply_salvo_effects_rpc", side, hits)
+	return hits
+
+
+## 本端播放一次齐射特效。
+func _show_salvo_effects(side: String, hits: Array) -> void:
+	if _effects == null or not is_instance_valid(_effects):
+		return
+	var muzzle := get_shoulder_muzzle(side)
+	_effects.muzzle_flash(muzzle, get_fire_direction())
+	for p in hits:
+		var hit_pos: Vector3 = p
+		_effects.tracer(muzzle, hit_pos)
+		_effects.impact(hit_pos, Vector3.UP, true)
+
+
+## RPC：所有端播放火箭齐射特效。
+@rpc("any_peer", "call_remote", "unreliable")
+func apply_salvo_effects_rpc(side: String, hits: Array) -> void:
+	_show_salvo_effects(side, hits)
 
 
 ## ---- 射击射线解析（主机权威）----
@@ -758,7 +1125,7 @@ func resolve_shot(weapon: Dictionary, origin: Vector3 = Vector3.INF,
 		from = get_aim_point()
 	var dir := direction
 	if dir == Vector3.INF or dir.length_squared() < 0.0001:
-		dir = get_aim_direction()
+		dir = get_fire_direction()
 	dir = dir.normalized()
 	var to := from + dir * range
 	var space := get_world_3d().direct_space_state
@@ -837,6 +1204,8 @@ func resolve_shot(weapon: Dictionary, origin: Vector3 = Vector3.INF,
 
 ## 取某侧武器枪口世界坐标：优先用机身上的枪口节点，缺失时按本地偏移回退。
 func get_muzzle_world(side: String) -> Vector3:
+	if side == "left_shoulder" or side == "right_shoulder":
+		return get_shoulder_muzzle("right" if side == "right_shoulder" else "left")
 	var node_name := "RightWeaponMuzzle" if side == "right" else "LeftWeaponMuzzle"
 	if _body != null and is_instance_valid(_body):
 		var muzzle := _body.get_node_or_null(node_name)

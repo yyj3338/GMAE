@@ -18,13 +18,15 @@ class_name GarageScreen
 extends Control
 
 ## 槽位顺序与中文名。
-const SLOT_ORDER := ["torso", "left_arm", "right_arm", "legs", "backpack"]
+const SLOT_ORDER := ["torso", "left_arm", "right_arm", "legs", "backpack", "left_shoulder", "right_shoulder"]
 const SLOT_NAMES := {
 	"torso": "躯干",
 	"left_arm": "左臂",
 	"right_arm": "右臂",
 	"legs": "腿部",
 	"backpack": "背包",
+	"left_shoulder": "左肩",
+	"right_shoulder": "右肩",
 }
 ## 字体族回退。
 const FONT_FAMILIES := ["Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "sans-serif"]
@@ -214,8 +216,8 @@ func _build_ui() -> void:
 	for slot in SLOT_ORDER:
 		var b := Button.new()
 		b.text = SLOT_NAMES.get(slot, slot)
-		b.custom_minimum_size = Vector2(60, 30)
-		_apply_font(b, 13)
+		b.custom_minimum_size = Vector2(50, 30)
+		_apply_font(b, 12)
 		b.toggle_mode = true
 		b.pressed.connect(func(): select_slot(slot))
 		slot_box.add_child(b)
@@ -348,6 +350,8 @@ func _refresh_stats() -> void:
 	var s: Dictionary = stats
 	var lw: Dictionary = s.get("left_weapon", {})
 	var rw: Dictionary = s.get("right_weapon", {})
+	var lsw: Dictionary = s.get("left_shoulder_weapon", {})
+	var rsw: Dictionary = s.get("right_shoulder_weapon", {})
 	_stats_label.text = "\n".join([
 		"护甲：%.0f" % float(s.get("armor_max", 0.0)),
 		"步行速度：%.1f" % float(s.get("walk_speed", 0.0)),
@@ -357,6 +361,10 @@ func _refresh_stats() -> void:
 			str(lw.get("weapon_name", "无")), float(lw.get("damage", 0.0)), int(lw.get("mag_size", 0))],
 		"右臂武器：%s  伤害 %.0f  弹匣 %d" % [
 			str(rw.get("weapon_name", "无")), float(rw.get("damage", 0.0)), int(rw.get("mag_size", 0))],
+		"左肩装备：%s  伤害 %.0f" % [
+			str(lsw.get("weapon_name", "无")), float(lsw.get("damage", 0.0))],
+		"右肩装备：%s  伤害 %.0f" % [
+			str(rsw.get("weapon_name", "无")), float(rsw.get("damage", 0.0))],
 	])
 
 

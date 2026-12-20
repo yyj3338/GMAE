@@ -17,9 +17,11 @@ const PARTS_PATH := "res://src/mech/data/parts.json"
 const SAVE_PATH := "user://loadout.json"
 
 ## 固定槽位顺序。
-const SLOTS := ["torso", "left_arm", "right_arm", "legs", "backpack"]
+const SLOTS := ["torso", "left_arm", "right_arm", "legs", "backpack", "left_shoulder", "right_shoulder"]
 ## 使用臂部零件池的槽位。
 const ARM_SLOTS := ["left_arm", "right_arm"]
+## 使用肩部零件池的槽位。
+const SHOULDER_SLOTS := ["left_shoulder", "right_shoulder"]
 
 ## 与 Game.DEFAULT_LOADOUT 完全一致的默认配装（本地回退值）。
 const DEFAULT_LOADOUT := {
@@ -28,6 +30,8 @@ const DEFAULT_LOADOUT := {
 	"right_arm": "arm_autocannon",
 	"legs": "legs_biped",
 	"backpack": "pack_thruster",
+	"left_shoulder": "shoulder_empty",
+	"right_shoulder": "shoulder_empty",
 }
 
 ## 零件缓存：id -> 零件字典。
@@ -71,11 +75,11 @@ static func get_part(id: String) -> Dictionary:
 	return load_parts().get(id)
 
 
-## 获取某槽位可选零件列表（臂部槽位共用 "arm" 零件池）。
+## 获取某槽位可选零件列表（臂部槽位共用 "arm" 零件池，肩部槽位共用 "shoulder" 零件池）。
 static func get_slot_parts(slot: String) -> Array:
 	var parts := load_parts()
 	var result := []
-	var want := "arm" if slot in ARM_SLOTS else slot
+	var want := "arm" if slot in ARM_SLOTS else ("shoulder" if slot in SHOULDER_SLOTS else slot)
 	for part in parts.values():
 		if part.get("slot", "") == want:
 			result.append(part)
@@ -109,6 +113,8 @@ static func _is_valid_part(parts: Dictionary, id: String, slot: String) -> bool:
 	var part_slot: String = part.get("slot", "")
 	if slot in ARM_SLOTS:
 		return part_slot == "arm"
+	if slot in SHOULDER_SLOTS:
+		return part_slot == "shoulder"
 	return part_slot == slot
 
 
@@ -124,6 +130,8 @@ static func _empty_weapon() -> Dictionary:
 		"impact_radius": 0.0,
 		"splash_radius": 0.0,
 		"auto_fire": false,
+		"lock_on": false,
+		"salvo": 0,
 	}
 
 
@@ -176,6 +184,8 @@ static func compute_stats(loadout: Dictionary) -> Dictionary:
 		"gravity_scale": gravity_scale,
 		"left_weapon": _weapon_stats(left_part),
 		"right_weapon": _weapon_stats(right_part),
+		"left_shoulder_weapon": _weapon_stats(parts.get(valid["left_shoulder"])),
+		"right_shoulder_weapon": _weapon_stats(parts.get(valid["right_shoulder"])),
 		"loadout": valid.duplicate(true),
 	}
 
