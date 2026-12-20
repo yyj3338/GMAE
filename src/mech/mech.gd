@@ -51,6 +51,12 @@ const HOVER_ACCEL := 24.0
 const DASH_SPEED_MULT := 2.4
 const DASH_TIME := 0.55
 const DASH_COOLDOWN := 0.9
+## 每次冲刺消耗的燃料。
+const DASH_FUEL_COST := 20.0
+## 全局重力倍率（让下落 / 落地更快）。
+const FALL_GRAVITY_MULT := 1.7
+## 视角摇晃衰减速度（每秒）。
+const SHAKE_DECAY := 0.95
 
 ## 网络 peer id（0 表示未分配）。
 var peer_id: int = 0
@@ -95,6 +101,9 @@ var _dash_cooldown := 0.0
 var _prev_sprint := false
 ## 本帧是否在喷射（上升 / 驻留），用于燃料消耗与落地回复判定。
 var _thrusting := false
+## 视角摇晃强度（0..1.2）与上一帧是否在地面（落地检测）。
+var _shake_strength := 0.0
+var _was_on_floor := true
 ## 自瞄：开启时子弹朝锁定目标集中（目标由座舱 HUD 写入）。
 var auto_aim_enabled := false
 var auto_aim_target_obj: Object = null
@@ -666,6 +675,9 @@ func apply_damage(amount: float, hit_position: Vector3, hit_normal: Vector3,
 	if not alive or amount <= 0.0:
 		return false
 	armor -= amount
+	# 受击镜头摇晃（本机拥有者）。
+	if _locally_owned:
+		add_camera_shake(clampf(amount / 25.0, 0.15, 0.9))
 	var died := false
 	if armor <= 0.0:
 		armor = 0.0
@@ -770,9 +782,31 @@ func set_flying(enable: bool) -> void:
 		_fly_thrust = 0.0
 
 
+## 触发镜头摇晃（冲刺 / 落地 / 受击）；强度会随时间衰减。
+func add_camera_shake(strength: float) -> void:
+	_shake_strength = maxf(_shake_strength, clampf(strength, 0.0, 1.2))
+
+
+## 每帧更新镜头摇晃：在相机基准位置上叠加随机偏移与微旋转。
+func _update_camera_shake(delta: float) -> void:
+	if _camera == null:
+		return
+	_shake_strength = maxf(0.0, _shake_strength - delta * SHAKE_DECAY)
+	var amp := _shake_strength
+	var pos_off := Vector3.ZERO
+	var rot_off := Vector3.ZERO
+	if amp > 0.001:
+		pos_off = Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), 0.0) * (0.12 * amp)
+		rot_off = Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0),
+			randf_range(-1.0, 1.0)) * (0.035 * amp)
+	_camera.position = Vector3(0.0, COCKPIT_CAM_Y, 0.0) + pos_off
+	_camera.rotation = Vector3(_pitch + rot_off.x, rot_off.y, rot_off.z)
+
+
 ## 每帧更新机体外观姿态（冲刺时半蹲前倾）与多重锁定进度。
 func _process(delta: float) -> void:
 	update_shoulder_lock(delta)
+	_update_camera_shake(delta)
 	if _body == null or not is_instance_valid(_body):
 		return
 	var moving: bool = _wish.length() > 0.01
@@ -787,11 +821,14 @@ func _process(delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if not alive or not _locally_owned:
 		return
-	var gravity: float = 9.8 * float(stats.get("gravity_scale", 1.0))
-	# 冲刺边沿：Shift 按下且当前有方向输入时触发短时冲刺；冷却防止连按。
+	var gravity: float = 9.8 * float(stats.get("gravity_scale", 1.0)) * FALL_GRAVITY_MULT
+	# 冲刺边沿：Shift 按下且当前有方向输入时触发短时冲刺；冷却防止连按；每次消耗燃料 20。
 	_dash_cooldown = maxf(0.0, _dash_cooldown - delta)
-	if _sprint and not _prev_sprint and _dash_cooldown <= 0.0 and _wish.length() > 0.01:
+	if _sprint and not _prev_sprint and _dash_cooldown <= 0.0 \
+		and _wish.length() > 0.01 and fuel >= DASH_FUEL_COST:
+		fuel -= DASH_FUEL_COST
 		_start_dash()
+		add_camera_shake(0.45)
 	_prev_sprint = _sprint
 	if _dash_time > 0.0:
 		_dash_time = maxf(0.0, _dash_time - delta)
@@ -818,9 +855,15 @@ func _physics_process(delta: float) -> void:
 	if _hover_held and not is_on_floor() and fuel > 0.0:
 		velocity.x = move_toward(velocity.x, 0.0, HOVER_ACCEL * delta)
 		velocity.z = move_toward(velocity.z, 0.0, HOVER_ACCEL * delta)
+	# 记录撞击前的垂直速度，用于落地摇晃。
+	var vy_pre: float = velocity.y
 	move_and_slide()
+	var now_on_floor := is_on_floor()
+	if now_on_floor and not _was_on_floor and vy_pre < -3.0:
+		add_camera_shake(clampf(-vy_pre / 30.0, 0.15, 0.9))
+	_was_on_floor = now_on_floor
 	# 当前是否在空中（供 HUD 状态与测试观察）。
-	flying = not is_on_floor()
+	flying = not now_on_floor
 	_update_fuel(delta)
 
 
@@ -907,6 +950,14 @@ func get_fire_direction() -> Vector3:
 
 ## 取肩部枪口世界坐标（肩部特效 / 火箭起点）。
 func get_shoulder_muzzle(side: String) -> Vector3:
+	# 第一人称：弹道从左上 / 右上第一人称肩部武器枪口射出。
+	if _fp_weapons != null and is_instance_valid(_fp_weapons):
+		var fp_name := "ShoulderR" if side == "right" else "ShoulderL"
+		var fp_node := _fp_weapons.get_node_or_null(fp_name)
+		if fp_node != null:
+			var fp_muzzle := _find_muzzle_in(fp_node)
+			if fp_muzzle != null:
+				return fp_muzzle.global_position
 	var node_name := "RightShoulderMuzzle" if side == "right" else "LeftShoulderMuzzle"
 	if _body != null and is_instance_valid(_body):
 		var muzzle := _body.get_node_or_null(node_name)
@@ -914,6 +965,19 @@ func get_shoulder_muzzle(side: String) -> Vector3:
 			return (muzzle as Node3D).global_position
 	var offset := Vector3(1.15 if side == "right" else -1.15, 4.3, -0.4)
 	return global_transform * offset
+
+
+## 在节点子树里查找名称含 "Muzzle" 的节点（第一人称武器枪口标记）。
+func _find_muzzle_in(node: Node) -> Node3D:
+	if node == null:
+		return null
+	if node is Node3D and str(node.name).contains("Muzzle"):
+		return node as Node3D
+	for c in node.get_children():
+		var r := _find_muzzle_in(c)
+		if r != null:
+			return r
+	return null
 
 
 ## 是否有正在进行中的多重锁定。
@@ -1062,28 +1126,75 @@ func fire_shoulder_salvo(weapon: Dictionary, side: String, targets: Array,
 			valid_targets.append(t)
 	for i in salvo:
 		var target = valid_targets[i % valid_targets.size()] if valid_targets.size() > 0 else null
-		var hit_pos: Vector3
+		var target_pos: Vector3
 		if target != null:
-			hit_pos = (target as Node3D).global_position
-			var dmg_obj: Object = target
-			if target.has_method("get_damageable"):
-				dmg_obj = target.get_damageable()
-			var died := false
-			if dmg_obj != null and dmg_obj.has_method("apply_damage"):
-				var res = dmg_obj.apply_damage(damage, hit_pos, Vector3.UP, peer_id, false)
-				died = bool(res) if typeof(res) == TYPE_BOOL else false
-			if splash > 0.0:
-				_apply_splash(hit_pos, splash, damage, target)
-			_emit_hit_confirmed(false, died, hit_pos)
+			target_pos = (target as Node3D).global_position
 		else:
-			hit_pos = from + aim_dir * range_f
-		hits.append(hit_pos)
-	# 视觉：枪口火光 + 曳光 + 命中火花；RPC 同步到其他端。
-	_show_salvo_effects(side, hits)
+			target_pos = from + aim_dir * range_f
+		hits.append(target_pos)
+		# 发射追踪导弹（延迟略有随机，先上飞再俯冲）。
+		spawn_missile(from, target_pos, target, randf_range(0.0, 0.25),
+			damage, splash, true)
+	# 枪口火光（一次）。
+	if _effects != null and is_instance_valid(_effects):
+		_effects.muzzle_flash(from, aim_dir)
+	# 其他端只播放导弹视觉（不结算伤害）。
 	if multiplayer != null and multiplayer.has_multiplayer_peer() \
 		and multiplayer.get_peers().size() > 0:
-		rpc("apply_salvo_effects_rpc", side, hits)
+		rpc("apply_missiles_rpc", side, hits)
 	return hits
+
+
+## 生成一枚导弹节点（挂到当前场景根）。with_damage=false 表示仅视觉（客户端）。
+func spawn_missile(from: Vector3, target_pos: Vector3, target: Object, delay: float,
+	damage: float, splash: float, with_damage: bool) -> RocketMissile:
+	var tree := get_tree()
+	var parent: Node = null
+	if tree != null:
+		parent = tree.current_scene
+	if parent == null:
+		parent = get_parent()
+	if parent == null:
+		return null
+	var missile := RocketMissile.new()
+	missile.name = "Missile"
+	parent.add_child(missile)
+	if with_damage:
+		missile.setup(from, target_pos, target, delay, damage, splash,
+			Callable(self, "_on_missile_impact"), false)
+	else:
+		missile.setup(from, target_pos, null, delay, 0.0, 0.0, Callable(), true)
+	return missile
+
+
+## 导弹命中回调（主机）：对目标与爆炸范围内的敌人造成伤害并播放爆炸。
+func _on_missile_impact(pos: Vector3, target: Object, damage: float, splash: float) -> void:
+	if _effects != null and is_instance_valid(_effects):
+		_effects.impact(pos, Vector3.UP, true)
+	var has_target: bool = target != null and is_instance_valid(target) and target is Node3D
+	var died := false
+	if has_target:
+		var dmg_obj: Object = target
+		if target.has_method("get_damageable"):
+			dmg_obj = target.get_damageable()
+		if dmg_obj != null and dmg_obj.has_method("apply_damage"):
+			var res = dmg_obj.apply_damage(damage, pos, Vector3.UP, peer_id, false)
+			died = bool(res) if typeof(res) == TYPE_BOOL else false
+	if splash > 0.0:
+		_apply_splash(pos, splash, damage, target if has_target else null)
+	if not has_target and is_instance_valid(Game) and Game.world != null \
+		and Game.world.has_method("apply_impact_damage"):
+		Game.world.apply_impact_damage(pos, 1.6)
+	_emit_hit_confirmed(false, died, pos)
+
+
+## RPC：其他端播放导弹视觉（无伤害结算）。
+@rpc("any_peer", "call_remote", "unreliable")
+func apply_missiles_rpc(side: String, positions: Array) -> void:
+	var from := get_shoulder_muzzle(side)
+	for p in positions:
+		var target_pos: Vector3 = p
+		spawn_missile(from, target_pos, null, randf_range(0.0, 0.25), 0.0, 0.0, false)
 
 
 ## 本端播放一次齐射特效。
@@ -1206,6 +1317,14 @@ func resolve_shot(weapon: Dictionary, origin: Vector3 = Vector3.INF,
 func get_muzzle_world(side: String) -> Vector3:
 	if side == "left_shoulder" or side == "right_shoulder":
 		return get_shoulder_muzzle("right" if side == "right_shoulder" else "left")
+	# 第一人称：弹道从左下 / 右下第一人称手臂武器枪口射出。
+	if _fp_weapons != null and is_instance_valid(_fp_weapons):
+		var fp_name := "HandR" if side == "right" else "HandL"
+		var fp_node := _fp_weapons.get_node_or_null(fp_name)
+		if fp_node != null:
+			var fp_muzzle := _find_muzzle_in(fp_node)
+			if fp_muzzle != null:
+				return fp_muzzle.global_position
 	var node_name := "RightWeaponMuzzle" if side == "right" else "LeftWeaponMuzzle"
 	if _body != null and is_instance_valid(_body):
 		var muzzle := _body.get_node_or_null(node_name)

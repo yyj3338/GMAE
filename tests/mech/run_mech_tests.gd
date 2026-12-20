@@ -269,6 +269,28 @@ func _test_mech_load_and_move() -> void:
 		mech._physics_process(0.016)
 	_check(mech.fuel > 0.0, "fuel regenerates after landing")
 
+	# 更高重力：自由下落速度快速变大。
+	mech.global_position = Vector3(0.0, 20.0, 0.0)
+	mech.velocity = Vector3.ZERO
+	mech.set_wish(Vector2.ZERO)
+	for i in 30:
+		mech._physics_process(0.016)
+	_check(mech.velocity.y < -5.0, "higher gravity accelerates falling (vy=%.2f)" % mech.velocity.y)
+
+	# 冲刺消耗 20 点燃料。
+	mech.global_position = Vector3(0.0, 0.0, 0.0)
+	mech.velocity = Vector3.ZERO
+	mech.fuel = 100.0
+	mech._dash_cooldown = 0.0
+	mech.set_wish(Vector2(0.0, -1.0))
+	mech.set_sprint(true)
+	mech._physics_process(0.016)
+	_check(mech.fuel <= 82.0 and mech.fuel >= 79.0,
+		"dash consumes 20 fuel (fuel=%.1f)" % mech.fuel)
+	_check(mech._dash_time > 0.0, "dash triggered")
+	mech.set_sprint(false)
+	mech.set_wish(Vector2.ZERO)
+
 	manager.clear_all()
 	_check(manager.mechs.size() == 0, "manager clears mechs")
 	# 释放测试地面，避免遮挡后续地形射线测试。
@@ -571,13 +593,14 @@ func _test_shoulder_and_aim() -> void:
 		mech.update_shoulder_lock(0.016)
 	var locked := mech.get_locked_shoulder_targets()
 	_check(locked.has(target), "rocket pod locks the target")
-	# 齐射 12 枚：消耗 1 次齐射并命中目标。
+	# 齐射 12 枚导弹：消耗 1 次齐射；命中回调造成伤害。
 	var hp_before: float = target.hp
 	var weapon := mech.try_fire_shoulder("left")
 	_check(not weapon.is_empty(), "rocket pod can fire after lock")
 	var hits := mech.fire_shoulder_salvo(weapon, "left", locked)
-	_check(hits.size() == 12, "salvo fires 12 rockets")
-	_check(target.hp < hp_before, "salvo damages locked target")
+	_check(hits.size() == 12, "salvo fires 12 missiles")
+	mech._on_missile_impact(target.global_position, target, 35.0, 2.5)
+	_check(target.hp < hp_before, "missile impact damages target")
 	mech.cancel_shoulder_lock()
 	_check(not mech.is_shoulder_locking(), "lock mode cleared")
 	_check(mech.get_locked_shoulder_targets().is_empty(), "locked boxes cleared after salvo")
