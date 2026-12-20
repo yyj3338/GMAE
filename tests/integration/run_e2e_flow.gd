@@ -69,6 +69,15 @@ func _count_named(name: String) -> int:
 	return count
 
 
+## 统计世界节点数量（体素战场 / 超平坦测试场都注册在 voxel_world 组，按组统计不依赖具体地图）。
+func _count_worlds() -> int:
+	var count := 0
+	for n in _nodes():
+		if n.is_in_group("voxel_world"):
+			count += 1
+	return count
+
+
 ## 统计文本包含指定路径的占位 Label 数量。
 func _count_placeholder_for(needle: String) -> int:
 	var count := 0
@@ -103,7 +112,7 @@ func _check_menu() -> void:
 	_check(Game.world == null, "MENU 阶段 Game.world 应为空")
 	_check(_count_named("UILayer") == 1, "MENU 应只有 1 个 UILayer，实际 %d" % _count_named("UILayer"))
 	_check(_count_named("MainMenu") == 1, "MENU 应恰好 1 个 MainMenu，实际 %d" % _count_named("MainMenu"))
-	_check(_count_named("VoxelWorld") == 0, "MENU 不应残留世界节点，实际 %d" % _count_named("VoxelWorld"))
+	_check(_count_worlds() == 0, "MENU 不应残留世界节点，实际 %d" % _count_worlds())
 	_check(_count_named("MechManager") == 0, "MENU 不应残留机甲节点，实际 %d" % _count_named("MechManager"))
 	_check(_count_named("EnemyManager") == 0, "MENU 不应残留敌人节点，实际 %d" % _count_named("EnemyManager"))
 	_check(_count_named("HUD") == 0, "MENU 不应残留 HUD，实际 %d" % _count_named("HUD"))
@@ -120,7 +129,7 @@ func _check_lobby() -> void:
 	_check(_count_named("LobbyPanel") == 1, "LOBBY 应恰好 1 个 LobbyPanel，实际 %d" % _count_named("LobbyPanel"))
 	_check(_count_named("MainMenu") == 0, "LOBBY 不应残留 MainMenu，实际 %d" % _count_named("MainMenu"))
 	_check(_count_named("ResultScreen") == 0, "LOBBY 不应残留 ResultScreen，实际 %d" % _count_named("ResultScreen"))
-	_check(_count_named("VoxelWorld") == 0, "LOBBY 不应残留世界节点，实际 %d" % _count_named("VoxelWorld"))
+	_check(_count_worlds() == 0, "LOBBY 不应残留世界节点，实际 %d" % _count_worlds())
 	_check(_count_named("MechManager") == 0, "LOBBY 不应残留机甲节点，实际 %d" % _count_named("MechManager"))
 	_check(_count_named("EnemyManager") == 0, "LOBBY 不应残留敌人节点，实际 %d" % _count_named("EnemyManager"))
 	_check(_count_named("HUD") == 0, "LOBBY 不应残留 HUD，实际 %d" % _count_named("HUD"))
@@ -132,7 +141,7 @@ func _check_mission() -> void:
 	_check(is_instance_valid(Game.world), "MISSION 阶段 Game.world 应存在")
 	_check(Game.world != null and Game.world.is_built(), "MISSION 阶段世界应完成构建")
 	_check(Game.world != null and Game.world.get_parent() == _main, "世界应挂在 Main 下")
-	_check(_count_named("VoxelWorld") == 1, "MISSION 应恰好 1 个世界节点，实际 %d" % _count_named("VoxelWorld"))
+	_check(_count_worlds() == 1, "MISSION 应恰好 1 个世界节点，实际 %d" % _count_worlds())
 	_check(_count_named("MechManager") == 1, "MISSION 应恰好 1 个机甲管理器，实际 %d" % _count_named("MechManager"))
 	_check(_count_named("EnemyManager") == 1, "MISSION 应恰好 1 个敌人管理器，实际 %d" % _count_named("EnemyManager"))
 	_check(_count_named("HUD") == 1, "MISSION 应恰好 1 个 HUD，实际 %d" % _count_named("HUD"))
@@ -151,7 +160,7 @@ func _check_result() -> void:
 	_check(Game.world == null, "RESULT 阶段 Game.world 应清空")
 	_check(_count_named("UILayer") == 1, "RESULT 应只有 1 个 UILayer，实际 %d" % _count_named("UILayer"))
 	_check(_count_named("ResultScreen") == 1, "RESULT 应恰好 1 个 ResultScreen，实际 %d" % _count_named("ResultScreen"))
-	_check(_count_named("VoxelWorld") == 0, "RESULT 不应残留世界节点，实际 %d" % _count_named("VoxelWorld"))
+	_check(_count_worlds() == 0, "RESULT 不应残留世界节点，实际 %d" % _count_worlds())
 	_check(_count_named("MechManager") == 0, "RESULT 不应残留机甲节点，实际 %d" % _count_named("MechManager"))
 	_check(_count_named("EnemyManager") == 0, "RESULT 不应残留敌人节点，实际 %d" % _count_named("EnemyManager"))
 	_check(_count_named("HUD") == 0, "RESULT 不应残留 HUD，实际 %d" % _count_named("HUD"))

@@ -106,7 +106,7 @@ func _check(cond: bool, name: String) -> void:
 func _test_part_library() -> void:
 	print("[part_library]")
 	var parts := PartLibrary.load_parts()
-	_check(parts.size() == 8, "load 8 parts")
+	_check(parts.size() == 12, "load 12 parts")
 	for slot in PartLibrary.SLOTS:
 		var list: Array = PartLibrary.get_slot_parts(slot)
 		_check(list.size() >= 2, "slot %s has >= 2 parts" % slot)
@@ -116,6 +116,24 @@ func _test_part_library() -> void:
 		_check(PartLibrary.get_part(def[slot]) != null, "default id valid for %s" % slot)
 	_check(PartLibrary.get_part("torso_ranger") != null, "default torso exists")
 	_check(PartLibrary.get_part("arm_autocannon") != null, "default arm exists")
+	# 机体预设（含蓝白高达新机体）。
+	var frames: Array = FrameLibrary.get_frames()
+	_check(frames.size() >= 3, "frame presets >= 3")
+	var gundam := FrameLibrary.get_frame("gundam")
+	_check(not gundam.is_empty(), "gundam frame exists")
+	var g_loadout: Dictionary = gundam.get("loadout", {})
+	_check(PartLibrary.validate_loadout(g_loadout) == g_loadout, "gundam loadout valid")
+	var g_body: Node3D = MechVisual.build_mech(g_loadout, {})
+	_check(g_body.get_node_or_null("Antenna") != null, "gundam body has antenna")
+	_check(g_body.get_node_or_null("ChestGlow") != null, "gundam chest glow")
+	_check(g_body.get_node_or_null("HammerHead") != null, "gundam back hammer")
+	_check(g_body.get_node_or_null("Eye") != null, "gundam glowing eyes")
+	g_body.free()
+	var g_stats: Dictionary = PartLibrary.compute_stats(g_loadout)
+	_check(str(g_stats.get("left_weapon", {}).get("weapon_name", "")) == "光束步枪",
+		"gundam left weapon is beam rifle")
+	_check(str(g_stats.get("right_weapon", {}).get("weapon_name", "")) == "光束步枪",
+		"gundam right weapon is beam rifle")
 
 
 ## ---- 非法 loadout 回退与属性 ----
@@ -337,6 +355,16 @@ func _test_weapon_shots() -> void:
 	mech.tick_weapon(99.0)
 	_check(int(mech.get_weapon_state("right").get("ammo", -1)) == 40, "reload refills mag")
 	_check(not bool(mech.get_weapon_state("right").get("reloading", true)), "reloading cleared")
+	# 打空自动换弹：弹匣为 0 且未在装填时，tick 自动开始装填。
+	mech.weapon_state["right"]["ammo"] = 0
+	mech.weapon_state["right"]["reloading"] = false
+	mech.weapon_state["right"]["reload_remaining"] = 0.0
+	mech.tick_weapon(0.016)
+	_check(bool(mech.get_weapon_state("right").get("reloading", false)),
+		"auto reload starts when mag empty")
+	mech.tick_weapon(99.0)
+	_check(int(mech.get_weapon_state("right").get("ammo", -1)) == 40,
+		"auto reload refills mag")
 
 	# 地形冲击。
 	enemy.free()
@@ -481,6 +509,12 @@ func _test_garage() -> void:
 	_check(list.size() >= 2, "garage legs list has >= 2")
 	screen.select_part(list[0].get("id", ""))
 	_check(screen.loadout.get("legs") == list[0].get("id", ""), "garage selects part")
+	# 机体预设：选中蓝白高达后配装整体切换、预览重建。
+	screen.apply_frame("gundam")
+	_check(screen.loadout.get("torso") == "torso_gundam", "garage gundam frame sets torso")
+	_check(screen.loadout.get("left_arm") == "arm_gundam", "garage gundam frame sets arm")
+	_check(screen._preview_mech != null, "garage rebuilds preview for gundam")
+	_check(screen._frame_buttons.get("gundam", null) != null, "garage has frame buttons")
 	screen.free()
 
 

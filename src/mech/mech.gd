@@ -74,6 +74,8 @@ var _body: Node3D = null
 var _cockpit: Node3D = null
 ## 战斗机风格驾驶舱 HUD 容器（挂在相机下）。
 var _hud: CockpitHud = null
+## 座舱第一人称武器显示（挂在相机下）。
+var _fp_weapons: FirstPersonWeapons = null
 ## 射击反馈特效节点（枪口火光 / 曳光 / 命中火花）。
 var _effects: MechEffects = null
 ## 第一人称相机。
@@ -147,6 +149,13 @@ func _ensure_camera() -> void:
 		_hud.name = "CockpitHud"
 		_camera.add_child(_hud)
 		_hud.set_mech(self)
+	# 座舱第一人称武器挂在相机下（四角小模型），初始隐藏，激活时显示。
+	if _fp_weapons == null:
+		_fp_weapons = FirstPersonWeapons.new()
+		_fp_weapons.name = "FirstPersonWeapons"
+		_camera.add_child(_fp_weapons)
+		_fp_weapons.setup(self)
+		_fp_weapons.visible = false
 
 
 ## 构建驾驶舱框架：舱框 / 仪表台 / 侧板 / 前视野边框，中间留出准星通道。
@@ -205,8 +214,12 @@ func build_body(visual_loadout: Dictionary = {}) -> void:
 	var lv := visual_loadout if not visual_loadout.is_empty() else loadout
 	_body = MechVisual.build_mech(lv, stats)
 	_body.name = "MechBody"
-	_body.visible = false
+	# 本机第一人称下隐藏自身机身，避免穿模；其他端/第三视角显示机体外观。
+	_body.visible = not _locally_owned
 	add_child(_body)
+	# 配装变化时刷新座舱第一人称武器外观。
+	if _fp_weapons != null and is_instance_valid(_fp_weapons):
+		_fp_weapons.refresh()
 
 
 ## 设置配装并重算机体属性；非法配装回退默认，不崩溃。
@@ -276,6 +289,11 @@ func tick_weapon(delta: float) -> bool:
 				st["reloading"] = false
 				st["ammo"] = int(st.get("mag_size", 0))
 				changed = true
+		# 打空自动换弹：弹匣为 0 且未在装填时自动开始装填。
+		elif int(st.get("ammo", 0)) <= 0 and int(st.get("mag_size", 0)) > 0:
+			st["reloading"] = true
+			st["reload_remaining"] = float(st.get("reload_time", 0.0))
+			changed = true
 	return changed
 
 
@@ -434,6 +452,9 @@ func set_active(active: bool) -> void:
 	# 驾驶舱 HUD 仅在本机激活机甲上显示。
 	if _hud != null and is_instance_valid(_hud):
 		_hud.visible = active and _locally_owned
+	# 座舱第一人称武器同样只在本机激活机甲上显示。
+	if _fp_weapons != null and is_instance_valid(_fp_weapons):
+		_fp_weapons.visible = active and _locally_owned
 
 
 ## 暂停 / 恢复（暂停停止视角与移动输入）。
@@ -632,6 +653,20 @@ func set_flying(enable: bool) -> void:
 
 
 ## 每帧物理：重力、移动、飞行与燃料（仅本机拥有者）。
+## 每帧更新机体外观姿态：冲刺移动时半蹲前倾（半蹲 = 机身略微下沉前倾）。
+## 本机第一人称机身隐藏；其他端可见该姿态。
+func _process(delta: float) -> void:
+	if _body == null or not is_instance_valid(_body):
+		return
+	var moving: bool = _wish.length() > 0.01
+	var sprinting: bool = _sprint and moving and alive
+	var target_pitch := deg_to_rad(-16.0) if sprinting else 0.0
+	var target_y := -0.35 if sprinting else 0.0
+	var k := clampf(delta * 9.0, 0.0, 1.0)
+	_body.rotation.x = lerp_angle(_body.rotation.x, target_pitch, k)
+	_body.position.y = lerpf(_body.position.y, target_y, k)
+
+
 func _physics_process(delta: float) -> void:
 	if not alive or not _locally_owned:
 		return

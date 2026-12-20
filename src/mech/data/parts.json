@@ -169,6 +169,100 @@
         "thruster_count": 0,
         "ammo_box": true
       }
+    },
+    {
+      "id": "torso_gundam",
+      "name": "高达躯干·蓝白",
+      "slot": "torso",
+      "description": "修长腰身与厚重肩甲的高达风格躯干，胸口与关节带绿色荧光点缀。",
+      "stats": {
+        "armor_max": 280.0,
+        "walk_speed": 6.0,
+        "flight_speed": 11.0,
+        "fuel_max": 70.0,
+        "fuel_regen": 3.0,
+        "fuel_burn": 14.0,
+        "boost_multiplier": 1.1,
+        "gravity_scale": 1.0
+      },
+      "visual": {
+        "primary_color": "#e6ebf2",
+        "accent_color": "#2f5fb3",
+        "glow_color": "#3cff8a",
+        "frame_style": "gundam",
+        "torso_scale": 0.92,
+        "shoulder_scale": 1.55,
+        "waist_scale": 0.68
+      }
+    },
+    {
+      "id": "arm_gundam",
+      "name": "高达手臂·光束步枪",
+      "slot": "arm",
+      "description": "蓝白修长手臂，配光束步枪，射程远、单发伤害高。",
+      "stats": {
+        "armor_max": 30.0
+      },
+      "weapon": {
+        "weapon_name": "光束步枪",
+        "damage": 30.0,
+        "fire_interval": 0.28,
+        "mag_size": 20,
+        "reload_time": 1.8,
+        "range": 120.0,
+        "impact_radius": 0.8,
+        "splash_radius": 0.0,
+        "auto_fire": true
+      },
+      "visual": {
+        "primary_color": "#dfe5ee",
+        "accent_color": "#2f5fb3",
+        "glow_color": "#3cff8a",
+        "arm_scale": 0.95,
+        "weapon_type": "rifle",
+        "frame_style": "gundam"
+      }
+    },
+    {
+      "id": "legs_gundam",
+      "name": "高达修长腿",
+      "slot": "legs",
+      "description": "修长的蓝白腿部，机动性高，适合高速冲刺。",
+      "stats": {
+        "armor_max": 20.0,
+        "walk_speed": 1.2,
+        "jump_velocity": 12.0,
+        "boost_multiplier": 1.2
+      },
+      "visual": {
+        "primary_color": "#dfe5ee",
+        "accent_color": "#2f5fb3",
+        "glow_color": "#3cff8a",
+        "leg_scale": 1.08,
+        "frame_style": "gundam"
+      }
+    },
+    {
+      "id": "pack_gundam",
+      "name": "黑色机械锤挂架",
+      "slot": "backpack",
+      "description": "背部挂载大型黑色机械锤，兼具推进与近战威慑。",
+      "stats": {
+        "armor_max": 30.0,
+        "flight_speed": 0.0,
+        "fuel_max": 50.0,
+        "fuel_regen": 3.0,
+        "fuel_burn": 12.0,
+        "boost_multiplier": 1.15
+      },
+      "visual": {
+        "primary_color": "#1a1c1f",
+        "accent_color": "#2f5fb3",
+        "thruster_count": 1,
+        "ammo_box": false,
+        "back_hammer": true,
+        "frame_style": "gundam"
+      }
     }
   ]
 }

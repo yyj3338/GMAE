@@ -38,6 +38,8 @@ var stats := {}
 
 ## 界面根节点引用。
 var _slot_buttons := {}
+## 机体预设按钮：frame id -> Button。
+var _frame_buttons := {}
 var _part_list: ItemList = null
 var _part_desc: Label = null
 var _stats_label: Label = null
@@ -107,6 +109,27 @@ func select_slot(slot: String) -> void:
 	_refresh_part_list()
 
 
+## 选择机体预设：整套替换 5 个槽位配装并刷新预览 / 属性 / 保存 / 上报。
+func apply_frame(frame_id: String) -> void:
+	var frame := FrameLibrary.get_frame(frame_id)
+	if frame.is_empty():
+		return
+	loadout = PartLibrary.validate_loadout(frame.get("loadout", {}))
+	stats = PartLibrary.compute_stats(loadout)
+	_after_loadout_changed()
+
+
+## 按当前配装高亮匹配的机体预设按钮。
+func _refresh_frame_buttons() -> void:
+	for frame in FrameLibrary.get_frames():
+		var fid: String = str(frame.get("id", ""))
+		var b = _frame_buttons.get(fid, null)
+		if b == null:
+			continue
+		var preset := PartLibrary.validate_loadout(frame.get("loadout", {}))
+		b.button_pressed = (preset == loadout)
+
+
 ## 选中某零件（合法则更新配装、预览、属性并保存 / 上报）。
 func select_part(part_id: String) -> void:
 	var candidate := loadout.duplicate()
@@ -125,6 +148,7 @@ func _after_loadout_changed() -> void:
 	_apply_preview()
 	_refresh_stats()
 	_refresh_part_list()
+	_refresh_frame_buttons()
 	if is_instance_valid(Game) and Game.net != null and Game.net.has_method("set_loadout"):
 		Game.net.set_loadout(loadout)
 	PartLibrary.save_loadout(loadout)
@@ -135,6 +159,7 @@ func _refresh_all() -> void:
 	_apply_preview()
 	_refresh_part_list()
 	_refresh_stats()
+	_refresh_frame_buttons()
 
 
 ## 构建全部 UI。
@@ -161,6 +186,27 @@ func _build_ui() -> void:
 	_slot_title.text = "当前槽位："
 	_apply_font(_slot_title, 16)
 	left.add_child(_slot_title)
+
+	# 机体预设选择（游骑兵 / 堡垒 / 蓝白高达）。
+	var frame_row := HBoxContainer.new()
+	frame_row.add_theme_constant_override("separation", 4)
+	left.add_child(frame_row)
+	var frame_lbl := Label.new()
+	frame_lbl.text = "机体"
+	_apply_font(frame_lbl, 14)
+	frame_row.add_child(frame_lbl)
+	var frame_group := ButtonGroup.new()
+	for frame in FrameLibrary.get_frames():
+		var fid: String = str(frame.get("id", ""))
+		var fb := Button.new()
+		fb.text = str(frame.get("name", fid))
+		fb.custom_minimum_size = Vector2(84, 30)
+		fb.toggle_mode = true
+		fb.button_group = frame_group
+		fb.pressed.connect(func(): apply_frame(fid))
+		_apply_font(fb, 13)
+		frame_row.add_child(fb)
+		_frame_buttons[fid] = fb
 
 	var slot_box := HBoxContainer.new()
 	slot_box.add_theme_constant_override("separation", 4)

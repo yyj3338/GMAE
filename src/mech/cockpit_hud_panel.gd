@@ -16,6 +16,10 @@ var mech: Mech = null
 var _locked_screen: Vector2 = Vector2.ZERO
 ## 当前锁定目标对象。
 var _locked_target: Object = null
+## 自瞄开关（按 Q 切换）。
+var _aim_enabled := false
+## 上一帧 aim_lock 是否按下，用于边沿检测。
+var _prev_aim_held := false
 ## 上次武器状态，用于变化时重绘。
 var _last_weapon_text := ""
 ## 上次锁定状态，用于变化时重绘。
@@ -46,6 +50,8 @@ const COL_HUD_WARN := Color(1.0, 0.75, 0.28, 0.95)
 const PX_PER_DEG := 8.0
 ## 航向刻度每度像素。
 const TAPE_PX_PER_DEG := 4.0
+## 自瞄候选锥角（相机前方向外 ±60°，包含屏幕外目标）。
+const AUTO_AIM_CONE_DEG := 60.0
 
 
 func _ready() -> void:
@@ -112,6 +118,8 @@ func _process(delta: float) -> void:
 	_mission_time += delta
 	if _notice_time > 0.0:
 		_notice_time = maxf(0.0, _notice_time - delta)
+	# 自瞄开关：按一下 aim_lock 切换开/关（不是按住）。
+	_update_aim_toggle()
 	# 锁定目标每帧重新计算（敌人会移动）。
 	var locked := _update_lock()
 	if locked != _last_locked:
@@ -124,13 +132,20 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
-## 计算自瞄锁定目标：按住 aim_lock 时，取屏幕中心最近的敌人。
+## 检测 aim_lock 的按下边沿，切换自瞄开/关（Q 按一下切换）。
+func _update_aim_toggle() -> void:
+	if not InputMap.has_action("aim_lock"):
+		return
+	var held := Input.is_action_pressed("aim_lock")
+	if held and not _prev_aim_held:
+		_aim_enabled = not _aim_enabled
+	_prev_aim_held = held
+
+
+## 计算自瞄锁定目标：自瞄开启时，在相机前方 ±60° 锥内取屏幕中心最近的敌人。
 ## 返回是否处于锁定状态（有有效目标）。
 func _update_lock() -> bool:
-	if not InputMap.has_action("aim_lock"):
-		_locked_target = null
-		return false
-	if not Input.is_action_pressed("aim_lock"):
+	if not _aim_enabled:
 		_locked_target = null
 		return false
 	var center := size * 0.5
@@ -139,22 +154,23 @@ func _update_lock() -> bool:
 	var tree := get_tree()
 	if tree == null:
 		return false
+	var cam := _camera()
+	if cam == null:
+		_locked_target = null
+		return false
+	var forward := _cam_forward()
 	for node in tree.get_nodes_in_group("enemy"):
 		if node == null or not is_instance_valid(node) or not (node is Node3D):
 			continue
 		var n3: Node3D = node
 		var world := n3.global_position
-		# 敌人需在相机前方，并投影到屏幕。
-		var screen: Vector2 = Vector2.ZERO
-		var cam := _camera()
-		if cam == null:
-			continue
+		# 候选范围：相机前方 ±60° 锥（可包含屏幕外目标，扩大自瞄范围）。
 		var to_cam := world - cam.global_position
-		if to_cam.dot(_cam_forward()) <= 0.0:
+		if to_cam.length_squared() < 0.01:
 			continue
-		screen = cam.unproject_position(world)
-		if screen.x < 0.0 or screen.y < 0.0 or screen.x > size.x or screen.y > size.y:
+		if forward.angle_to(to_cam.normalized()) > deg_to_rad(AUTO_AIM_CONE_DEG):
 			continue
+		var screen: Vector2 = cam.unproject_position(world)
 		var d: float = screen.distance_to(center)
 		if d < best_dist:
 			best_dist = d
@@ -163,9 +179,11 @@ func _update_lock() -> bool:
 		_locked_target = null
 		return false
 	_locked_target = best
-	var cam_best := _camera()
-	if cam_best != null:
-		_locked_screen = cam_best.unproject_position(best.global_position)
+	# 目标可能在屏幕外：锁定框坐标夹到屏幕内，保证仍可见。
+	var raw: Vector2 = cam.unproject_position((best as Node3D).global_position)
+	_locked_screen = Vector2(
+		clampf(raw.x, 28.0, size.x - 28.0),
+		clampf(raw.y, 28.0, size.y - 28.0))
 	return true
 
 
@@ -217,6 +235,10 @@ func _draw() -> void:
 	_draw_speed_altitude(cx, cy)
 	# 中心准星。
 	_draw_crosshair(cx, cy)
+	# 自瞄开关状态提示。
+	if _aim_enabled:
+		var afont := get_theme_default_font()
+		_gtext(afont, Vector2(cx + 34.0, cy - 20.0), "AIM ON", 12, COL_HUD_BRIGHT)
 	# 自瞄锁定框。
 	if _locked_target != null and is_instance_valid(_locked_target):
 		_draw_lock(cx, cy)
@@ -335,6 +357,7 @@ func _draw_pitch_ladder(cx: float, cy: float, pitch_deg: float) -> void:
 
 
 ## 顶部航向刻度带：显示当前航向附近 ±45° 的刻度，中心小三角指示当前航向。
+## 按世界方位每 5° 生成刻度（而不是按偏移取整），保证整十度数字始终可见。
 func _draw_heading_tape(cx: float, heading: float) -> void:
 	var font := get_theme_default_font()
 	var y_tape := 58.0
@@ -342,20 +365,22 @@ func _draw_heading_tape(cx: float, heading: float) -> void:
 	var base_deg := int(round(heading))
 	# 基线。
 	_gline(Vector2(cx - half_w, y_tape), Vector2(cx + half_w, y_tape), COL_HUD_DIM, 1.0)
-	# 5° 刻度；每 10° 标注数值；每 90° 加方位字母。
+	# 每 5° 一个刻度；每 10° 标注数值；每 90° 加方位字母。
 	var cardinal := {0: "N", 90: "E", 180: "S", 270: "W"}
-	for d in range(-45, 46, 5):
-		var deg: int = posmod(base_deg + d, 360)
-		var x := cx + float(d) * TAPE_PX_PER_DEG
-		if absf(float(d)) > 45.0:
+	var first := int(floor((heading - 45.0) / 5.0)) * 5
+	for deg in range(first, first + 91, 5):
+		var delta := wrapf(float(deg) - heading, -180.0, 180.0)
+		if absf(delta) > 45.5:
 			continue
-		var tick_h := 9.0 if deg % 10 == 0 else 5.0
+		var x := cx + delta * TAPE_PX_PER_DEG
+		var norm := posmod(deg, 360)
+		var tick_h := 9.0 if norm % 10 == 0 else 5.0
 		_gline(Vector2(x, y_tape - tick_h), Vector2(x, y_tape), COL_HUD, 1.0)
-		if deg % 10 == 0:
-			var label := "%03d" % deg
+		if norm % 10 == 0:
+			var label := "%03d" % norm
 			_gtext(font, Vector2(x - 14.0, y_tape - 14.0), label, 12, COL_HUD)
-			if cardinal.has(deg):
-				_gtext(font, Vector2(x - 6.0, y_tape - 30.0), str(cardinal[deg]), 13, COL_HUD_BRIGHT)
+			if cardinal.has(norm):
+				_gtext(font, Vector2(x - 6.0, y_tape - 30.0), str(cardinal[norm]), 13, COL_HUD_BRIGHT)
 	# 中心指示三角 + 当前航向框。
 	draw_polygon(PackedVector2Array([
 		Vector2(cx - 6.0, y_tape + 4.0), Vector2(cx + 6.0, y_tape + 4.0),
