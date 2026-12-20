@@ -20,6 +20,14 @@ GMAE 是一款 3D 体素第一人称机甲合作 PvE 射击游戏：2–4 名玩
 3. 窗口基准 1280×720，可放大到 1080p。
 4. **Windows 快捷启动**：直接双击本目录的 `run_game.bat`。脚本会自动寻找
    `..\Godot48\Godot_v4.8-stable_win64_console.exe`、本目录下的同款 exe，或 PATH 里的 `godot`。
+5. **独立 exe 导出**：安装 Godot 4.8.stable 导出模板后，可用仓库内的 `export_presets.cfg`
+   （Windows Desktop、内嵌 PCK）导出单文件游戏，脱离 Godot 与源码即可运行：
+
+   ```powershell
+   Godot_v4.8-stable_win64_console.exe --headless --path . --export-release "Windows Desktop" ..\AIGAME\GMAE.exe
+   ```
+
+   当前 `AIGAME\GMAE.exe` 即由此导出。
 
 命令行运行（示例）：
 
