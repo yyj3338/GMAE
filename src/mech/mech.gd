@@ -72,6 +72,8 @@ var _wish := Vector2.ZERO
 var _body: Node3D = null
 ## 驾驶舱框架根。
 var _cockpit: Node3D = null
+## 射击反馈特效节点（枪口火光 / 曳光 / 命中火花）。
+var _effects: MechEffects = null
 ## 第一人称相机。
 var _camera: Camera3D = null
 ## 目标朝向（yaw）与俯仰（pitch）。
@@ -93,6 +95,9 @@ func _ready() -> void:
 	_ensure_collision()
 	_ensure_camera()
 	_build_cockpit()
+	_effects = MechEffects.new()
+	_effects.name = "Effects"
+	add_child(_effects)
 	if not loadout.is_empty():
 		set_loadout(loadout)
 
@@ -286,6 +291,7 @@ func try_fire(side: String) -> Dictionary:
 		"splash_radius": float(st.get("splash_radius", 0.0)),
 		"weapon_name": str(st.get("weapon_name", "")),
 		"mag_size": int(st.get("mag_size", 0)),
+		"side": side,
 	}
 
 
@@ -715,11 +721,18 @@ func resolve_shot(weapon: Dictionary, origin: Vector3 = Vector3.INF,
 					exclude.append(cs.shape.get_rid())
 		query.exclude = exclude
 	var hit := space.intersect_ray(query)
+	var side: String = str(w.get("side", "right"))
+	# 重炮 / 溅射武器用更明显的命中反馈。
+	var big_fx: bool = float(w.get("splash_radius", 0.0)) > 0.0 \
+		or float(w.get("impact_radius", 0.0)) >= 1.0
 	if hit.is_empty():
+		# 未命中：仍显示枪口火光与飞向最大射程的曳光。
+		_play_shot_effects(side, to, Vector3.UP, false, big_fx)
 		return {}
 	var collider: Object = hit.get("collider")
 	var hit_pos: Vector3 = hit.get("position", to)
 	var hit_normal: Vector3 = hit.get("normal", Vector3.UP)
+	_play_shot_effects(side, hit_pos, hit_normal, true, big_fx)
 	var result := {
 		"collider": collider,
 		"position": hit_pos,
@@ -738,8 +751,7 @@ func resolve_shot(weapon: Dictionary, origin: Vector3 = Vector3.INF,
 	var is_enemy: bool = collider.is_in_group("enemy") if collider.has_method("is_in_group") else false
 	if not is_enemy:
 		# 命中反馈（无伤害）仍发出，供 HUD 显示。
-		if is_instance_valid(Game):
-			Game.hit_confirmed.emit(peer_id, false, false, hit_pos)
+		_emit_hit_confirmed(false, false, hit_pos)
 		return result
 	var dmg_mult := 1.0
 	var weak := false
@@ -766,9 +778,64 @@ func resolve_shot(weapon: Dictionary, origin: Vector3 = Vector3.INF,
 	if splash > 0.0:
 		_apply_splash(hit_pos, splash, final_damage, target)
 	# 命中反馈给射击者。
-	if is_instance_valid(Game):
-		Game.hit_confirmed.emit(peer_id, weak, killed, hit_pos)
+	_emit_hit_confirmed(weak, killed, hit_pos)
 	return result
+
+
+## 取某侧武器枪口世界坐标：优先用机身上的枪口节点，缺失时按本地偏移回退。
+func get_muzzle_world(side: String) -> Vector3:
+	var node_name := "RightWeaponMuzzle" if side == "right" else "LeftWeaponMuzzle"
+	if _body != null and is_instance_valid(_body):
+		var muzzle := _body.get_node_or_null(node_name)
+		if muzzle is Node3D:
+			return (muzzle as Node3D).global_position
+	var offset := Vector3(1.05 if side == "right" else -1.05, 2.25, -1.3)
+	return global_transform * offset
+
+
+## 播放一次射击反馈（本机），并把同样的反馈广播给其他端。
+func _play_shot_effects(side: String, to: Vector3, hit_normal: Vector3,
+	has_hit: bool, big: bool) -> void:
+	_show_shot_effects(side, to, hit_normal, has_hit, big)
+	if multiplayer != null and multiplayer.has_multiplayer_peer() \
+		and multiplayer.get_peers().size() > 0:
+		rpc("apply_shot_effects_rpc", side, to, hit_normal, has_hit, big)
+
+
+## 仅在本端显示射击反馈：枪口火光 + 曳光 + 命中火花。
+func _show_shot_effects(side: String, to: Vector3, hit_normal: Vector3,
+	has_hit: bool, big: bool) -> void:
+	if _effects == null or not is_instance_valid(_effects):
+		return
+	var muzzle := get_muzzle_world(side)
+	var dir := (to - muzzle)
+	_effects.muzzle_flash(muzzle, dir)
+	_effects.tracer(muzzle, to)
+	if has_hit:
+		_effects.impact(to, hit_normal, big)
+
+
+## RPC：所有端播放主机广播的射击反馈。
+@rpc("any_peer", "call_remote", "unreliable")
+func apply_shot_effects_rpc(side: String, to: Vector3, hit_normal: Vector3,
+	has_hit: bool, big: bool) -> void:
+	_show_shot_effects(side, to, hit_normal, has_hit, big)
+
+
+## 发出命中反馈；客户端也收到（供客户端 HUD 显示命中标记）。
+func _emit_hit_confirmed(weak: bool, killed: bool, pos: Vector3) -> void:
+	if is_instance_valid(Game):
+		Game.hit_confirmed.emit(peer_id, weak, killed, pos)
+	if multiplayer != null and multiplayer.has_multiplayer_peer() \
+		and multiplayer.get_peers().size() > 0:
+		rpc("apply_hit_confirmed_rpc", peer_id, weak, killed, pos)
+
+
+## RPC：其他端本机发出命中反馈（按射击者 peer_id）。
+@rpc("any_peer", "call_remote", "reliable")
+func apply_hit_confirmed_rpc(shooter: int, weak: bool, killed: bool, pos: Vector3) -> void:
+	if is_instance_valid(Game):
+		Game.hit_confirmed.emit(shooter, weak, killed, pos)
 
 
 ## 对附近敌人施加溅射伤害（不伤害玩家 / 队友，不重复主目标）。
