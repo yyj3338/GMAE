@@ -40,6 +40,8 @@ var _has_enemy_counts: bool = false
 
 var _mission_time: float = 0.0
 var _last_timer_second: int = -1
+## 座舱绿色 HUD 激活时，隐藏本 HUD 的常驻面板/准星（保留暂停、命中/受击反馈）。
+var _cockpit_mode: bool = false
 
 var _hit_kind: int = 0
 var _hit_alpha: float = 0.0
@@ -698,6 +700,9 @@ func _apply_enemy_counts(alive: int, remaining: int) -> void:
 
 
 func _show_notice(text: String, severity: int) -> void:
+	if _cockpit_mode:
+		# 座舱绿色 HUD 自行显示通知。
+		return
 	if _notice_panel == null:
 		return
 	var color := UI.COL_TEXT
@@ -733,6 +738,8 @@ func _show_notice(text: String, severity: int) -> void:
 
 
 func _show_hint() -> void:
+	if _cockpit_mode:
+		return
 	if _hint_panel == null:
 		return
 	_hint_panel.visible = true
@@ -758,6 +765,9 @@ func _show_local_death() -> void:
 
 
 func _show_banner(text: String, color: Color, bg: Color) -> void:
+	if _cockpit_mode:
+		# 座舱绿色 HUD 自行显示结算/损毁横幅。
+		return
 	if _banner_panel == null:
 		return
 	_banner_label.text = text
@@ -843,7 +853,38 @@ func _update_team_row(peer_id: int) -> void:
 # 每帧：淡出与任务计时（不重建 UI）
 # ---------------------------------------------------------------------------
 
+## 检测是否存在本地激活机甲（驾驶舱绿色 HUD 激活）；切换时隐藏/恢复旧面板。
+func _update_cockpit_mode() -> void:
+	var active := false
+	var tree := get_tree()
+	if tree != null:
+		for m in tree.get_nodes_in_group("player_mech"):
+			if is_instance_valid(m) and m.has_method("is_locally_owned") and m.is_locally_owned() \
+				and m.has_method("is_active") and m.is_active():
+				active = true
+				break
+	if active == _cockpit_mode:
+		return
+	_cockpit_mode = active
+	var hide_panels: Array = [
+		_team_panel, _wave_panel, _timer_panel, _status_panel, _weapons_panel,
+		_hint_panel, _banner_panel, _notice_panel,
+	]
+	if active:
+		for p in hide_panels:
+			if p != null:
+				p.visible = false
+		queue_redraw()
+	else:
+		# 座舱 HUD 消失（机甲释放）时恢复常驻面板。
+		for p in [_team_panel, _wave_panel, _timer_panel, _status_panel, _weapons_panel]:
+			if p != null:
+				p.visible = true
+		queue_redraw()
+
+
 func _process(delta: float) -> void:
+	_update_cockpit_mode()
 	_mission_time += delta
 	var sec := int(_mission_time)
 	if sec != _last_timer_second:
@@ -875,19 +916,21 @@ func _draw() -> void:
 	if _paused:
 		return
 	var center := size * 0.5
-	var base := UI.COL_TEXT
-	var alpha := 0.9 if _local_alive else 0.22
-	var col := Color(base.r, base.g, base.b, alpha)
-	var shadow := Color(0.0, 0.0, 0.0, 0.5 * alpha)
-	var gap := 5.0
-	var arm_len := 11.0
-	for d in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
-		var dir: Vector2 = d
-		var a: Vector2 = center + dir * gap
-		var b: Vector2 = center + dir * (gap + arm_len)
-		draw_line(a, b, shadow, 4.0, true)
-		draw_line(a, b, col, 2.0, true)
-	draw_circle(center, 1.6, col)
+	# 座舱绿色 HUD 激活时，准星由座舱 HUD 绘制，旧 HUD 只保留命中/受击反馈。
+	if not _cockpit_mode:
+		var base := UI.COL_TEXT
+		var alpha := 0.9 if _local_alive else 0.22
+		var col := Color(base.r, base.g, base.b, alpha)
+		var shadow := Color(0.0, 0.0, 0.0, 0.5 * alpha)
+		var gap := 5.0
+		var arm_len := 11.0
+		for d in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
+			var dir: Vector2 = d
+			var a: Vector2 = center + dir * gap
+			var b: Vector2 = center + dir * (gap + arm_len)
+			draw_line(a, b, shadow, 4.0, true)
+			draw_line(a, b, col, 2.0, true)
+		draw_circle(center, 1.6, col)
 
 	# 命中反馈：普通（骨白）/ 弱点（黄）/ 击杀（橙），尺寸递增，短时淡出
 	if _hit_alpha > 0.0:

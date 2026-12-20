@@ -29,12 +29,25 @@ var _join_code_button: Button
 var _status_label: Label
 var _error_label: Label
 
+## 可选地图（场景路径由 Main 的 game/world_scene 读取）。
+const MAPS := [
+	{"name": "体素战场", "scene": "res://src/world/voxel_world.tscn"},
+	{"name": "超平坦测试场", "scene": "res://src/world/flat_test_world.tscn"},
+]
+## 本地地图选择持久化文件。
+const MAP_SETTINGS_PATH := "user://settings.cfg"
+## 当前选中的地图场景路径。
+var _map_scene: String = "res://src/world/voxel_world.tscn"
+## 地图切换按钮（与 MAPS 一一对应）。
+var _map_buttons: Array = []
+
 
 func _ready() -> void:
 	theme = UI.make_theme()
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_load_map_selection()
 	_build_ui()
 	_net = Game.net
 	_bind_signals()
@@ -111,6 +124,26 @@ func _build_ui() -> void:
 	name_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_hint.clip_text = true
 	name_row.add_child(name_hint)
+
+	# 地图选择
+	var map_row := HBoxContainer.new()
+	map_row.add_theme_constant_override("separation", 8)
+	v.add_child(map_row)
+	map_row.add_child(UI.label("地图", 16, UI.COL_TEXT_DIM))
+	var map_group := ButtonGroup.new()
+	for def in MAPS:
+		var mb := UI.button(str(def["name"]), 150, 38)
+		mb.toggle_mode = true
+		mb.button_group = map_group
+		mb.button_pressed = str(def["scene"]) == _map_scene
+		var scene_path: String = str(def["scene"])
+		mb.pressed.connect(func() -> void: _on_map_selected(scene_path))
+		map_row.add_child(mb)
+		_map_buttons.append(mb)
+	var map_hint := UI.label("多人游戏时所有玩家需选择相同地图", 13, UI.COL_TEXT_DIM)
+	map_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_hint.clip_text = true
+	map_row.add_child(map_hint)
 
 	# 主按钮
 	var btn_row := HBoxContainer.new()
@@ -263,6 +296,41 @@ func _default_call_sign() -> String:
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
 	return "Pilot%d" % rng.randi_range(100, 999)
+
+
+## 读取本地保存的地图选择，应用到 Main 使用的 game/world_scene。
+## 若本项目设置已被显式指定（当前会话 / 测试），以显式值为准，不覆盖。
+func _load_map_selection() -> void:
+	var default_scene: String = str(MAPS[0]["scene"])
+	var explicit := ProjectSettings.has_setting("game/world_scene")
+	var desired := str(ProjectSettings.get_setting("game/world_scene", default_scene))
+	if not explicit:
+		var saved := ""
+		var cfg := ConfigFile.new()
+		if cfg.load(MAP_SETTINGS_PATH) == OK:
+			saved = str(cfg.get_value("game", "map_scene", ""))
+		for def in MAPS:
+			if str(def["scene"]) == saved:
+				desired = saved
+				break
+	_map_scene = default_scene
+	for def in MAPS:
+		if str(def["scene"]) == desired:
+			_map_scene = desired
+			break
+	ProjectSettings.set_setting("game/world_scene", _map_scene)
+
+
+## 切换地图：更新项目设置并写入本地配置，下次开始任务生效。
+func _on_map_selected(scene_path: String) -> void:
+	for def in MAPS:
+		if str(def["scene"]) == scene_path:
+			_map_scene = scene_path
+			break
+	ProjectSettings.set_setting("game/world_scene", _map_scene)
+	var cfg := ConfigFile.new()
+	cfg.set_value("game", "map_scene", _map_scene)
+	cfg.save(MAP_SETTINGS_PATH)
 
 
 # ---------------------------------------------------------------------------

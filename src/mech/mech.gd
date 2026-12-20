@@ -648,13 +648,18 @@ func _move_ground(delta: float, gravity: float) -> void:
 	if _sprint:
 		speed *= stats.get("boost_multiplier", 1.0)
 	# wish.y = -1 表示向前（机甲本地 -Z），wish.x = +1 表示向右（本地 +X）。
-	var dir := Vector3(_wish.x, 0.0, _wish.y)
-	if dir.length() > 0.0:
-		dir = dir.normalized() * speed
-	else:
-		dir = Vector3.ZERO
-	velocity.x = dir.x
-	velocity.z = dir.z
+	# CharacterBody3D.velocity 是全局空间，必须乘机甲朝向（basis）才能相对朝向移动。
+	var local_dir := Vector3(_wish.x, 0.0, _wish.y)
+	var world_dir := Vector3.ZERO
+	if local_dir.length() > 0.0:
+		world_dir = global_transform.basis * local_dir.normalized()
+		world_dir.y = 0.0
+		if world_dir.length_squared() > 0.0001:
+			world_dir = world_dir.normalized() * speed
+		else:
+			world_dir = Vector3.ZERO
+	velocity.x = world_dir.x
+	velocity.z = world_dir.z
 	velocity.y -= gravity * delta
 	move_and_slide()
 
@@ -665,13 +670,15 @@ func _move_flying(delta: float, gravity: float) -> void:
 	# Shift 在飞行中作为加速。
 	if _sprint:
 		speed *= boost
-	var dir := Vector3(_wish.x, 0.0, _wish.y)
-	if dir.length() > 0.0:
-		dir = dir.normalized()
-	else:
-		dir = Vector3.ZERO
-	velocity.x = dir.x * speed
-	velocity.z = dir.z * speed
+	var local_dir := Vector3(_wish.x, 0.0, _wish.y)
+	var world_dir := Vector3.ZERO
+	if local_dir.length() > 0.0:
+		world_dir = global_transform.basis * local_dir.normalized()
+		world_dir.y = 0.0
+		if world_dir.length_squared() > 0.0001:
+			world_dir = world_dir.normalized()
+	velocity.x = world_dir.x * speed
+	velocity.z = world_dir.z * speed
 	velocity.y = _fly_thrust * speed
 	# 飞行高度上限，避免无限上升。
 	if global_position.y > FLIGHT_Y_LIMIT:
