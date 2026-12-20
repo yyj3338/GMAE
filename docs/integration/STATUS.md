@@ -9,7 +9,9 @@
   - 第 2 路：`work/part2-mech-cockpit` @ `fa241fa`（含 garage、HUD 事件、tests/mech）
   - 第 3 路：`work/part3-enemies-mission` @ `d192b72`（内容已由第 1 路合入，除测试 .uid）
   - 第 4 路：`work/part4-net-ui` @ `5cc5341`（内容已由第 1 路合入；第 1 路另修了 tests/ui 的 headless 1080p 断言）
-- `origin/main` 将在本次文档提交后指向集成基线。`v0.1.0` tag 仍指向 `8fc80b5`，**未移动**（移动已推送 tag 需明确批准）。
+- `origin/main` 当前指向集成基线 `609d7d1`。`v0.1.0` tag **未移动**；当前为注释标签，
+  指向提交 `d3e57f4`（tag 对象 `267ef5f`，本地与远端一致）。早前交接文档记的 `8fc80b5`
+  有误（`8fc80b5` 是其后的提交，并非 tag 目标）。移动已推送 tag 需明确批准。
 
 ## 已验证（本机，Godot 4.8.stable headless，全部 exit 0）
 

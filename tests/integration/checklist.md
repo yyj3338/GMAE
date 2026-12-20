@@ -90,7 +90,9 @@
        （start_solo → LOBBY → request_start_mission → MISSION → finish_mission → RESULT
        → return_to_lobby → leave_game）。35 项检查中 34 项通过，唯一失败是第 2 路机甲出生点，
        断言保留待第 2 路修复，未删断言换绿灯。
-- [x] tag `v0.1.0` 已打并推送，**未移动**，仍指向 `8fc80b5`。
+- [x] tag `v0.1.0` 已打并推送，**未移动**；当前为注释标签，指向提交 `d3e57f4`（tag 对象
+      `267ef5f`，本地与远端一致）。早前交接文档记的 `8fc80b5` 有误（`8fc80b5` 是其后的提交，
+      并非 tag 目标），此处按实际值更正。
 - [ ] 集成结果合入 `main`（不 force-push，由 lead 决定）。
 - [ ] 是否将已推送的 tag `v0.1.0` 前移到最新提交：需 force 更新已推送 tag，待 lead 批准。
 

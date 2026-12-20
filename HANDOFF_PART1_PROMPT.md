@@ -14,7 +14,7 @@
 - 四路已全部合入本分支：第 4 路 src/net+src/ui、第 2 路 src/mech、第 3 路 src/enemies+src/mission。
 - UI headless 2 项失败已由另一 AI 修复（提交 9efd8bf：1080p 断言改为铺满实际视口）。
 - 新增端到端用例：tests/integration/run_e2e_flow.tscn（提交 97c8695）。
-- tag v0.1.0 已打并推送（注意：tag 指向 8fc80b5，后续提交未移动 tag）。
+- tag v0.1.0 已打并推送（注意：tag 为注释标签 `267ef5f`，指向提交 `d3e57f4`，后续提交未移动 tag；早前文档记的 `8fc80b5` 有误）。
 
 【测试命令（必须重定向输出，管道会吞输出；编译失败会挂起，须加超时）】
 $exe="D:\user\Desktop\DEMO\tools\godot-4.8\Godot_v4.8-stable_win64_console.exe"

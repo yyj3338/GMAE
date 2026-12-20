@@ -86,7 +86,9 @@ godot --headless --path . res://tests/ui/run_ui_tests.tscn
 - 集成基线：`origin/main` 已包含四路内容；第 1 路 `work/part1-world-core` 负责把各分支内容
   合并并跑全量回归。各分支只推自己的分支，**不 push main、不 force-push、不移动已推送的 tag**，
   由 lead 统一汇总。
-- tag `v0.1.0` 已打并推送，**未移动**，仍指向 `8fc80b5`；是否前移由 lead 决定。
+- tag `v0.1.0` 已打并推送，**未移动**；当前是注释标签，指向提交 `d3e57f4`（tag 对象
+  `267ef5f`，本地与远端一致）。注意：早前交接文档记的 `8fc80b5` 有误，`8fc80b5` 是其后的
+  一次提交，并非 tag 目标；是否前移由 lead 决定。
 
 ## 唯一自动加载
 
