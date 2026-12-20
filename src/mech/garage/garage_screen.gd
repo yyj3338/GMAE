@@ -87,13 +87,16 @@ func load_local_loadout() -> void:
 
 
 ## 判断玩家条目是否为本机（本地 id）。
+## 契约：NetService 只有 get_local_id()，没有 get_unique_id()；
+## 以 get_local_id() 与条目 id 比较，无会话 / 直连阶段（<= 0）回退 1，兼容单机。
 func _is_local_player(entry: Dictionary) -> bool:
 	var id = entry.get("id", entry.get("peer_id", entry.get("local_id", entry.get("unique_id", 0))))
-	if int(id) == 1:
-		return true
-	if is_instance_valid(Game) and Game.net != null and Game.net.has_method("get_unique_id"):
-		return int(id) == int(Game.net.get_unique_id())
-	return false
+	if not is_instance_valid(Game) or Game.net == null or not Game.net.has_method("get_local_id"):
+		return int(id) == 1
+	var local_id := int(Game.net.get_local_id())
+	if local_id <= 0:
+		local_id = 1
+	return int(id) == local_id
 
 
 ## 切换槽位（刷新零件列表与槽位标题）。

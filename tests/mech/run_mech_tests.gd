@@ -45,6 +45,31 @@ class FakeEnemy extends StaticBody3D:
 		return self
 
 
+## 假世界，按契约返回 Transform3D 出生点（测试 _fetch_spawn_points 的 Transform3D 支持）。
+class TransformWorld extends Node:
+	func get_player_spawn_points(_n: int) -> Array:
+		var a := Transform3D()
+		a.origin = Vector3(33.5, 18.0, 40.5)
+		var b := Transform3D()
+		b.origin = Vector3(30.0, 17.0, 42.0)
+		return [a, b]
+
+
+## 假 net，只暴露契约方法（没有 get_unique_id），用于本地玩家 id / 所有权测试。
+class FakeNet extends Node:
+	signal peer_left(peer_id: int)
+	var _local_id := 1
+	var _players: Array = []
+	func set_local_id(id: int) -> void:
+		_local_id = id
+	func get_local_id() -> int:
+		return _local_id
+	func get_players() -> Array:
+		return _players
+	func set_loadout(_loadout: Dictionary) -> void:
+		pass
+
+
 func _ready() -> void:
 	await run_all()
 
@@ -56,6 +81,8 @@ func run_all() -> void:
 	await _test_mech_load_and_move()
 	await _test_damage_and_death()
 	await _test_weapon_shots()
+	await _test_transform_spawn_points()
+	await _test_local_peer_ownership()
 	await _test_garage()
 	if failures > 0:
 		print("MECH_TESTS_FAIL=", failures)
@@ -332,6 +359,112 @@ func _test_weapon_shots() -> void:
 
 	Game.hit_confirmed.disconnect(hit_cb)
 	mech.free()
+
+
+## ---- Transform3D 出生点（契约类型）----
+func _test_transform_spawn_points() -> void:
+	print("[transform_spawn]")
+	var saved_world := Game.world
+	var world := TransformWorld.new()
+	add_child(world)
+	Game.world = world
+
+	Game.set_phase(Game.Phase.MISSION)
+	var manager := preload("res://src/mech/mech_manager.tscn").instantiate()
+	add_child(manager)
+
+	_check(not manager._spawn_points.is_empty(), "manager accepts Transform3D spawn points")
+	var mech: Mech = manager.mechs.get(1)
+	if mech == null:
+		print("  FAIL mech missing")
+		failures += 1
+	else:
+		var expected := Vector3(33.5, 18.0, 40.5)
+		var d := mech.global_position.distance_to(expected)
+		_check(d < 0.1, "mech position equals Transform3D origin (d=%.3f)" % d)
+
+	manager.clear_all()
+	if world.is_inside_tree():
+		world.free()
+	Game.world = saved_world
+
+
+## ---- 本地玩家 id / 所有权 / 权威 ----
+func _test_local_peer_ownership() -> void:
+	print("[local_peer_ownership]")
+	var saved_net := Game.net
+	var saved_world := Game.world
+	var fake := FakeNet.new()
+	add_child(fake)
+	Game.net = fake
+	# 提供即时出生点，避免走 1s 重试兜底。
+	var world := TransformWorld.new()
+	add_child(world)
+	Game.world = world
+	# 关键：FakeNet 没有 get_unique_id，验证不再走非契约方法。
+	_check(not fake.has_method("get_unique_id"), "fake net exposes no get_unique_id")
+
+	var host_loadout := PartLibrary.get_default_loadout()
+	var self_loadout := PartLibrary.get_default_loadout()
+	self_loadout["legs"] = "legs_racer"
+	fake._players = [
+		{"id": 1, "loadout": host_loadout},
+		{"id": 2, "loadout": self_loadout},
+	]
+
+	# ---- client 场景：local_id = 2 ----
+	fake.set_local_id(2)
+	Game.set_phase(Game.Phase.MISSION)
+	var manager := preload("res://src/mech/mech_manager.tscn").instantiate()
+	add_child(manager)
+	await get_tree().create_timer(0.2).timeout
+
+	_check(manager.local_peer_id == 2, "client local_peer_id == 2 (got %d)" % manager.local_peer_id)
+	var host_mech: Mech = manager.mechs.get(1)
+	var self_mech: Mech = manager.mechs.get(2)
+	_check(host_mech != null, "host mech spawned")
+	_check(self_mech != null, "self mech spawned")
+	if host_mech != null:
+		_check(not host_mech.is_locally_owned(), "host mech not locally owned on client")
+		_check(host_mech.is_authority == false, "host mech not authority on client")
+	if self_mech != null:
+		_check(self_mech.is_locally_owned(), "self mech locally owned on client")
+		_check(self_mech.is_authority == false, "self mech not authority on client")
+
+	# Garage 在 client 下应读取 self（id2）配装，而不是主机（id1）。
+	var screen = preload("res://src/mech/garage/garage_screen.tscn").instantiate()
+	add_child(screen)
+	await get_tree().create_timer(0.2).timeout
+	screen.load_local_loadout()
+	_check(screen.loadout.get("legs") == self_loadout["legs"],
+		"garage reads self loadout on client (legs=%s)" % str(screen.loadout.get("legs")))
+	_check(screen.loadout.get("legs") != host_loadout["legs"],
+		"garage does not read host loadout on client")
+	screen.free()
+
+	# ---- solo / host 场景：local_id = 1 ----
+	manager.clear_all()
+	fake.set_local_id(1)
+	manager._resolve_local_peer_id()
+	Game.set_phase(Game.Phase.LOBBY)
+	await get_tree().create_timer(0.05).timeout
+	Game.set_phase(Game.Phase.MISSION)
+	await get_tree().create_timer(0.2).timeout
+
+	_check(manager.local_peer_id == 1, "host local_peer_id == 1")
+	var host_mech2: Mech = manager.mechs.get(1)
+	_check(host_mech2 != null, "host mech respawned")
+	if host_mech2 != null:
+		_check(host_mech2.is_locally_owned(), "host mech locally owned in solo")
+		_check(host_mech2.is_authority == true, "host mech is authority in solo")
+
+	manager.clear_all()
+	Game.net = saved_net
+	if world.is_inside_tree():
+		world.free()
+	Game.world = saved_world
+	if fake.is_inside_tree():
+		fake.free()
 
 
 ## ---- GarageScreen headless 实例化 ----

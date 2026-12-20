@@ -6,8 +6,8 @@
 ## - 从 Game.world.get_player_spawn_points(n) 取出生点，world 不可用时等待 / 重试不崩溃；
 ## - 校验配装（非法回退默认）、compute_stats、命名 Mech_<peer_id>、加组 / meta；
 ## - 本机拥有者做输入与物理，非拥有者禁用输入与本地物理、做位置 / 朝向插值；
-## - 控制：WASD 相对朝向移动、Shift 冲刺、Space 跳跃、F 切飞行，
-##   飞行时 Space 升、Ctrl 降、Shift 加速；燃料按部件消耗 / 恢复，耗尽退出飞行；
+## - 控制：契约动作 move_left/right/forward/back 相对朝向移动、sprint_boost 冲刺、
+##   jump 跳跃 / 飞行上升、descend 下降、fly_toggle 切飞行；燃料按部件消耗 / 恢复，耗尽退出飞行；
 ## - 监听 Game.net.peer_left 移除机甲，离开 / 离开 MISSION 清理。
 ##
 ## 本脚本不依赖第 3 路内部实现，只通过组与 Game 契约交互。
@@ -29,14 +29,16 @@ const SYNC_INTERVAL := 0.05
 var mechs := {}
 ## 本机 peer id（无网络时为 1，即主机）。
 var local_peer_id: int = 1
-## 出生点缓存。
+## 出生点缓存（世界契约可能返回 Vector3 或 Transform3D，统一存原点）。
 var _spawn_points: Array = []
+## 与 _spawn_points 对应的朝向缓存（Transform3D 的旋转，Vector3 为恒等）。
+var _spawn_rots: Array = []
 ## 是否已生成。
 var _spawned := false
 ## 远端同步计时累加。
 var _sync_acc: float = 0.0
-## 按键边沿检测缓存。
-var _prev_keys := {}
+## 动作边沿检测缓存。
+var _prev_actions := {}
 
 
 func _ready() -> void:
@@ -50,9 +52,11 @@ func _ready() -> void:
 
 func _resolve_local_peer_id() -> void:
 	var net = Game.net
-	if net != null and net.has_method("get_unique_id"):
-		local_peer_id = int(net.get_unique_id())
-	else:
+	# 契约：NetService 只提供 get_local_id()，没有 get_unique_id()。
+	if net != null and net.has_method("get_local_id"):
+		local_peer_id = int(net.get_local_id())
+	# 无会话 / 直连阶段 get_local_id() <= 0 时回退 1，兼容无网络测试。
+	if local_peer_id <= 0:
 		local_peer_id = 1
 
 
@@ -66,16 +70,26 @@ func _on_phase_changed(phase: int) -> void:
 
 ## 生成全部玩家机甲。
 func spawn_all() -> void:
-	if _spawned:
+	if _spawned or not is_inside_tree():
 		return
 	var players: Array = _collect_players()
 	_spawn_points.clear()
+	_spawn_rots.clear()
+	var tree = get_tree()
 	for i in SPAWN_RETRY_MAX:
+		# 管理节点在等待期间可能被移除 / 释放，每轮重试前先检查。
+		if not is_inside_tree() or tree == null:
+			return
 		var pts: Array = _fetch_spawn_points(players.size())
 		if not pts.is_empty():
 			_spawn_points = pts
 			break
-		await get_tree().create_timer(SPAWN_RETRY_INTERVAL).timeout
+		await tree.create_timer(SPAWN_RETRY_INTERVAL).timeout
+		# await 返回后节点可能已不在树中，静默返回，不再生成。
+		if not is_inside_tree():
+			return
+	if not is_inside_tree():
+		return
 	if _spawn_points.is_empty():
 		push_warning("MechManager: 出生点不可用，使用默认出生点")
 		_spawn_points = _default_spawn_points(players.size())
@@ -100,6 +114,8 @@ func _collect_players() -> Array:
 
 
 ## 从 Game.world 取出生点；不可用返回空数组。
+## 契约返回 Array[Transform3D]（origin = 脚底坐标、basis 朝向）；
+## 兼容只返回 Vector3 的世界。统一归一化为原点 Vector3，并把旋转存到 _spawn_rots。
 func _fetch_spawn_points(count: int) -> Array:
 	var world = Game.world
 	if world == null or not world.has_method("get_player_spawn_points"):
@@ -108,9 +124,14 @@ func _fetch_spawn_points(count: int) -> Array:
 	if typeof(raw) != TYPE_ARRAY:
 		return []
 	var pts: Array = []
+	_spawn_rots.clear()
 	for p in raw:
 		if typeof(p) == TYPE_VECTOR3:
 			pts.append(p)
+			_spawn_rots.append(Quaternion.IDENTITY)
+		elif p is Transform3D:
+			pts.append(p.origin)
+			_spawn_rots.append(p.basis.get_rotation_quaternion())
 	return pts
 
 
@@ -142,11 +163,16 @@ func _spawn_players(players: Array) -> void:
 		mech.is_authority = local_peer_id == 1
 		add_child(mech)
 		mech.global_position = _spawn_point_for(i)
+		# 用旋转四元数设置朝向（Node3D.rotation 是欧拉角，需经 basis 应用）。
+		var rot := _spawn_rotation_for(i)
+		var gt := mech.global_transform
+		gt.basis = Basis(rot)
+		mech.global_transform = gt
 		if owned:
 			mech.set_active(true)
 		else:
 			mech.set_active(false)
-			mech.set_process_physics(false)
+			mech.set_physics_process(false)
 			mech.set_process_input(false)
 		mechs[pid] = mech
 		_emit_status(mech)
@@ -157,6 +183,13 @@ func _spawn_point_for(i: int) -> Vector3:
 	if i < _spawn_points.size():
 		return _spawn_points[i]
 	return Vector3(i * 5.0, 0.0, 0.0)
+
+
+## 取第 i 个出生点朝向，越界时返回恒等朝向。
+func _spawn_rotation_for(i: int) -> Quaternion:
+	if i < _spawn_rots.size():
+		return _spawn_rots[i]
+	return Quaternion.IDENTITY
 
 
 ## 发出 player_status_changed（契约字段，由 Mech 统一构建并发出）。
@@ -190,6 +223,7 @@ func clear_all() -> void:
 	mechs.clear()
 	_spawned = false
 	_spawn_points.clear()
+	_spawn_rots.clear()
 
 
 ## peer 离开时移除对应机甲。
@@ -233,27 +267,23 @@ func _physics_process(delta: float) -> void:
 			_handle_weapon_input(mech)
 
 
-## 处理本地武器输入：左键 fire_right、右键 fire_left、R 装填。
+## 处理本地武器输入：契约 fire_right（鼠标左键）→ 右臂、
+## fire_left（鼠标右键）→ 左臂、reload（R 边沿）→ 双侧装填。
 func _handle_weapon_input(mech: Mech) -> void:
-	if mech.is_authority:
-		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+	# fire_right / fire_left 是动作（鼠标左 / 右键），避免绕过输入映射。
+	if _action_pressed("fire_right"):
+		if mech.is_authority:
 			fire(mech, "right")
-		if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
-			fire(mech, "left")
-		if _key_just_pressed_r():
-			reload(mech, "right")
-			reload(mech, "left")
-	else:
-		# 客户端向主机发送开火意图。
-		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		else:
 			_request_fire_remote(mech, "right")
-		if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+	if _action_pressed("fire_left"):
+		if mech.is_authority:
+			fire(mech, "left")
+		else:
 			_request_fire_remote(mech, "left")
-
-
-## R 键边沿检测（缓存 R 键）。_key_just_pressed 已缓存，但 R 单独触发。
-func _key_just_pressed_r() -> bool:
-	return _key_just_pressed(KEY_R)
+	if _action_just_pressed("reload") and mech.is_authority:
+		reload(mech, "right")
+		reload(mech, "left")
 
 
 ## 本地 / 主机端开火（主机权威）。
@@ -305,19 +335,20 @@ func rpc_fire_request(_peer_id: int, side: String, origin: Vector3, direction: V
 func _control_local(mech: Mech, delta: float) -> void:
 	if not mech.can_receive_input():
 		return
-	# 飞行切换（F 边沿触发）。
-	if _key_just_pressed(KEY_F):
+	# 飞行切换（fly_toggle，F 边沿触发）。
+	if _action_just_pressed("fly_toggle"):
 		mech.set_flying(not mech.flying)
 	# 水平移动意图（相对机甲朝向）。
-	mech.set_sprint(Input.is_key_pressed(KEY_SHIFT))
+	mech.set_sprint(_action_pressed("sprint_boost"))
 	mech.set_wish(_move_wish())
 	if mech.flying:
-		var up := 1.0 if Input.is_key_pressed(KEY_SPACE) else 0.0
-		var down := 1.0 if Input.is_key_pressed(KEY_CTRL) else 0.0
+		# 飞行时 jump 上升、descend 下降（保持按住）。
+		var up := 1.0 if _action_pressed("jump") else 0.0
+		var down := 1.0 if _action_pressed("descend") else 0.0
 		mech.set_fly_thrust(up - down)
 	else:
 		mech.set_fly_thrust(0.0)
-		if _key_just_pressed(KEY_SPACE):
+		if _action_just_pressed("jump"):
 			mech.request_jump()
 	# 远端变换同步（拥有者 -> 所有端）。
 	_sync_acc += delta
@@ -327,39 +358,38 @@ func _control_local(mech: Mech, delta: float) -> void:
 			mech.global_transform.basis.get_rotation_quaternion())
 
 
-## 按键边沿检测（Godot 4.8 Input 无 is_key_just_pressed）。
+## 动作当前是否按下（动作不存在时返回 false，绝不触发 InputMap 报错）。
+func _action_pressed(action: String) -> bool:
+	if not InputMap.has_action(action):
+		return false
+	return Input.is_action_pressed(action)
+
+
+## 动作边沿检测（Godot 4.8 Input 无 is_action_just_pressed）。
 ## 本帧是否刚按下（上一次为 false、当前为 true），并刷新缓存。
-func _key_just_pressed(code: int) -> bool:
-	var now := Input.is_key_pressed(code)
-	var prev: bool = _prev_keys.get(code, false)
-	_prev_keys[code] = now
+## 动作不存在时返回 false，且不污染缓存。
+func _action_just_pressed(action: String) -> bool:
+	if not InputMap.has_action(action):
+		return false
+	var now := Input.is_action_pressed(action)
+	var prev: bool = _prev_actions.get(action, false)
+	_prev_actions[action] = now
 	return now and not prev
 
 
 ## 由输入得到机甲本地空间移动意图（x = 左右、y = 前后）。
-## 优先使用游戏动作，缺失时回退到 UI 方向动作，避免 InputMap 报错。
+## 使用契约动作 move_left/move_right/move_forward/move_back（不含已删除的 move_up/move_down）。
 func _move_wish() -> Vector2:
 	var x := 0.0
 	var y := 0.0
-	var has_game_actions := InputMap.has_action("move_left")
-	if has_game_actions:
-		if Input.is_action_pressed("move_left"):
-			x -= 1.0
-		if Input.is_action_pressed("move_right"):
-			x += 1.0
-		if Input.is_action_pressed("move_up"):
-			y -= 1.0
-		if Input.is_action_pressed("move_down"):
-			y += 1.0
-	if x == 0.0 and y == 0.0:
-		if Input.is_action_pressed("ui_left"):
-			x -= 1.0
-		if Input.is_action_pressed("ui_right"):
-			x += 1.0
-		if Input.is_action_pressed("ui_up"):
-			y -= 1.0
-		if Input.is_action_pressed("ui_down"):
-			y += 1.0
+	if _action_pressed("move_left"):
+		x -= 1.0
+	if _action_pressed("move_right"):
+		x += 1.0
+	if _action_pressed("move_forward"):
+		y -= 1.0
+	if _action_pressed("move_back"):
+		y += 1.0
 	return Vector2(x, y)
 
 
