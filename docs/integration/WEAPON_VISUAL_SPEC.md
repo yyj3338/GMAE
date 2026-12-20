@@ -43,12 +43,28 @@
 
 > Realistic 3D game asset, six-barrel rotary Gatling autocannon, cluster of parallel black barrels with barrel clamps, heavy dark grey boxy receiver, exposed hydraulic hoses, wiring, yellow-green connectors, prominent U-shaped curved ammunition feed belt with densely packed shells and metallic links, industrial hard-surface design, matte black and steel textures, isolated on plain background, side view, ultra-detailed, 8k render.
 
-## 实现要求
+## 实现状态（已实现）
 
-- **像素块拼装**：在游戏内用体素/像素块（voxel 方块）按上述结构拼出这两门炮的形状，不依赖外部贴图。
-- **图 1 单管链炮**：军绿弧形装甲底座 + 枪灰机匣 + 左侧细长枪管 + 后方螺旋缓冲弹簧 + 右上弧形弹链。
-- **图 2 六管加特林**：深灰方形机匣 + 右侧 6 根平行枪管集束 + U 型弯曲弹链。
-- **射击反馈（补充）**：当前装备射击缺少反馈，需要补充：
-  1. 子弹弹道（可见的飞行轨迹/曳光）；
-  2. 命中判定与命中反馈（命中特效、伤害数字/命中标记）；
-  3. 环境反馈（命中地形/敌人的破坏、枪口火光、后坐、供弹链运动等）。
+- **像素块拼装**：已在 `src/mech/mech_visual.gd` 用 Godot 基础几何体（BoxMesh / CylinderMesh）拼装，不依赖外部贴图。
+- **图 1 单管链炮**（重炮 `cannon` 武器类型）：军绿弧形装甲底座 + 铆钉 + 枪灰机匣 + 电机/液压管 + 细长黑色枪管与制退器 + 后方银灰螺旋复进弹簧 + 右上弧形金属弹链（黄铜炮弹/银灰链节）。实现于 `_build_chaincannon`。
+- **图 2 六管加特林**（自动机炮 `autocannon` 武器类型）：深灰方形机匣 + 外露线缆与黄绿接头 + 6 根平行黑色枪管集束 + 枪口箍/固定环 + U 型弯曲弹链。实现于 `_build_gatling`。
+- **射击反馈**（`src/mech/mech_effects.gd` + `Mech.resolve_shot`）：
+  1. 子弹弹道：从枪口到命中点/最大射程的发光曳光（`tracer`，快速淡出）；
+  2. 命中反馈：命中火花碎片（`impact`，重炮/溅射更大更亮），并经 `hit_confirmed` 中继给客户端 HUD；
+  3. 环境反馈：枪口火光（OmniLight3D + 发光块），命中地形触发地形破坏，命中特效广播给所有端。
+- 枪口位置由武器上的 `*Muzzle` 标记节点提供，供特效取起点。
+
+## 待办（后续）
+
+- **机甲内战斗机风格 HUD + 自瞄**：已在 `src/mech/cockpit_hud.gd` + `cockpit_hud_panel.gd` 实现（淡蓝主题：准星/自瞄框、姿态仪、飞行数据、武器状态），见下方记录。
+
+## 机甲内战斗机风格 HUD（已实现）
+
+- **挂载**：`CockpitHud`（CanvasLayer）挂在机甲 `CockpitCamera` 下，随视角移动；内部 `CockpitHudPanel`（全屏 Control）用淡蓝主题绘制。仅本地拥有者且激活的机甲显示。
+- **元素**（按用户确认）：
+  - **准星与自瞄框**：中心十字准星；按住锁定键后对视野内**屏幕中心最近**的敌人画橙色锁定框与跟踪线，准星转橙。
+  - **飞行/姿态仪表**：左下姿态仪（俯仰梯，随相机俯仰角）、右下高度/速度/燃料与燃料条。
+  - **武器状态叠加**：左上左武器、右上右武器（名称 / 弹药 / 装填）。
+- **自瞄触发**：按住 `aim_lock`（Q）锁定，松开取消；选敌规则为「靠近屏幕中心为准」。
+- **输入**：`project.godot` 新增 `aim_lock`（Q）。
+- **验证**：真实窗口冒烟 16/16（HUD 挂载并可见、面板对齐视口、自瞄锁定最近敌人、W/S 移动正常）；完整 headless 回归 12 套件 exit 0。
