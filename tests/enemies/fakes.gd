@@ -80,6 +80,44 @@ class FakeNet extends Node:
 	var host: bool = true
 	var solo: bool = true
 	var local_id: int = 1
+	## NetService.get_mode(): "" (Mode.NONE / no session), "solo", "host", "client".
+	## Left empty by default is NOT what production nets do, so tests set it
+	## explicitly when they exercise the no-session fallback.
+	var mode: String = ""
+
+	func get_mode() -> String:
+		return mode
+
+	func is_host() -> bool:
+		return host
+
+	func is_solo() -> bool:
+		return solo
+
+	func get_local_id() -> int:
+		return local_id
+
+	func get_players() -> Array:
+		return players
+
+	func leave_game() -> void:
+		pass
+
+
+## A strict-contract net: only the methods listed in the shared NetService
+## contract, deliberately NO get_mode()/get_unique_id()/etc. EnemyManager must
+## only call contract methods on it (regression guard for non-contract calls).
+class StrictContractNet extends Node:
+	signal roster_changed(players: Array)
+	signal peer_left(peer_id: int)
+	signal disconnected(reason: String)
+	signal connection_failed(reason: String)
+
+	var room_code: String = "STRICT"
+	var players: Array = []
+	var host: bool = true
+	var solo: bool = false
+	var local_id: int = 1
 
 	func is_host() -> bool:
 		return host
