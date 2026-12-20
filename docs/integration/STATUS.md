@@ -19,13 +19,22 @@
 | `tests/core/run_core_tests.tscn` | exit 0 |
 | `tests/world/run_world_tests.tscn` | exit 0 |
 | `tests/integration/run_integration_smoke.tscn` | exit 0 |
-| `tests/integration/run_e2e_flow.tscn` | exit 0，111 项检查；本次合并后未再出现 SCRIPT ERROR |
+| `tests/integration/run_e2e_flow.tscn` | exit 0，116 项检查；**绕过 NetService**（`Game.set_phase(MISSION)`），职责见下 |
+| `tests/integration/run_net_solo_flow.tscn` | 真实 NetService 单人流程；35 项检查中 34 项通过，唯一失败是第 2 路出生点（见下） |
 | `tests/enemies/run_enemy_tests.tscn` | exit 0，177 passed / 0 failed |
 | `tests/mission/run_mission_tests.tscn` | exit 0，93 passed / 0 failed |
 | `tests/mech/run_mech_tests.tscn` | exit 0（日志含 `move_up`/`move_down` InputMap 报错，见下） |
 | `tests/net/run_net_tests.tscn` | exit 0，116 项检查（端口占用负向用例有 1 行预期 ENet ERROR） |
 | `tests/net/run_net_smoke.tscn` | exit 0，两个场景 PASS（端口 17777/17778） |
 | `tests/ui/run_ui_tests.tscn` | exit 0，235 项检查 |
+
+### 集成测试职责划分
+
+- `run_e2e_flow.tscn` **绕过 NetService**：直接 `Game.set_phase(...)`，验证 Main 按阶段装卸、
+  无孤儿/重复节点、无占位。该状态下 `net_service._mode == Mode.NONE`，不是真实会话。
+- `run_net_solo_flow.tscn` **走真实会话**：`start_solo → request_start_mission → finish_mission
+  → return_to_lobby → leave_game`，验证真实流程下的宿主判定、机甲出生点、HUD 初始状态、
+  敌人刷新与结算释放。两者职责互不替代。
 
 ### 真实 NetService solo 流程探针（参考实现：`docs/integration/solo_flow_probe.*`）
 
@@ -41,7 +50,7 @@
   但 `MechManager._fetch_spawn_points` 只接受 `Vector3`，过滤后为空 → 重试 1 秒 → 回退默认出生点。
   实测机甲在 `(-2.5, 0, 0)`，世界出生点应为 `(33.5, 18, 40.5)`（约 57m 偏差，机甲在场地外/地下）。
 - **日志噪音**：每物理帧 `InputMap action "move_up"/"move_down" doesn't exist`（`mech_manager._move_wish`）。
-  W/S 永远不生效；`tests/mech` 日志同样出现该错误。
+  W/S 永远不生效；`tests/mech`、`run_net_solo_flow` 日志同样出现该错误。
 
 ## 已知问题与归属
 
@@ -53,8 +62,8 @@
 | 4 | `move_up`/`move_down` 动作不存在 → W/S 失效 + 日志刷错 | `src/mech/mech_manager.gd::_move_wish` | 第 2 路 | 探针确认 |
 | 5 | `spawn_all` 重试循环 `await get_tree().create_timer()` 缺 `is_inside_tree()` 保护 | `src/mech/mech_manager.gd` | 第 2 路 | 隐患；此前 E2E 报过 SCRIPT ERROR，本次未复现 |
 | 6 | 无会话直接 `Game.set_phase(MISSION)` 时 `EnemyManager._determine_host` 判为 client（不刷怪、`MissionState=null`） | `src/mission/enemy_manager.gd` | 第 3 路（与第 1 路协调） | 真实流程正常；仅影响绕开 NetService 的 E2E |
-| 7 | 真实 NetService 流程未被集成测试覆盖 | `tests/integration` | 第 1 路 | 待新增 |
-| 8 | README/checklist 过期（UI 2 项失败、garage 未合入、9 套件、v0.1.0 等） | `README.md`、`tests/integration/checklist.md` | 第 1 路 | 待更新 |
+| 7 | 真实 NetService 流程未被集成测试覆盖 | `tests/integration` | 第 1 路 | **已新增** `run_net_solo_flow.tscn`（35 项检查）；唯一失败为第 2 路出生点，断言保留 |
+| 8 | README/checklist 过期（UI 2 项失败、garage 未合入、9 套件、v0.1.0 等） | `README.md`、`tests/integration/checklist.md` | 第 1 路 | **已更新** |
 | 9 | 主机/客户端真实战斗联调（双进程 + Main + EnemyManager/MechManager/NetService） | 集成/手动 | 第 1/3 路 | 未做 |
 | 10 | 4 人真实联机 / 4 机手动验收 | 手动 | 全员 | 未做 |
 

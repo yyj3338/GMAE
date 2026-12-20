@@ -83,12 +83,16 @@
 - [ ] 任务中客户端掉线，其他玩家可继续，不崩溃。
 - [ ] 全程日志无 RPC/解析/孤儿节点错误。
 - [x] `tests/core`、`tests/world`、`tests/integration` headless 测试退出码 0。
-- [x] 追加：`tests/enemies`、`tests/mission`、`tests/net`（含双进程冒烟）、`tests/ui`、
-      E2E（`tests/integration/run_e2e_flow.tscn`）headless 全部退出码 0。
-      （2026 复核：9 个套件 import + 全部 `--headless` 运行 exit=0，无超时。）
-- [x] tag `v0.1.0` 已打并推送，当前指向 `8fc80b5`。
-- [ ] 集成结果合入 `main`（不 force-push，待协调）。
-- [ ] 是否将已推送的 tag `v0.1.0` 前移到最新提交 `a82ab2a`：需 force 更新已推送 tag，待确认。
+- [x] 追加：`tests/enemies`（177/0）、`tests/mission`（93/0）、`tests/mech`、`tests/net`
+       （含双进程冒烟）、`tests/ui`（235 项）、`tests/integration/run_e2e_flow`（116 项）
+       全部退出码 0。
+- [x] 新增：`tests/integration/run_net_solo_flow.tscn` 覆盖**真实 NetService** 单人流程
+       （start_solo → LOBBY → request_start_mission → MISSION → finish_mission → RESULT
+       → return_to_lobby → leave_game）。35 项检查中 34 项通过，唯一失败是第 2 路机甲出生点，
+       断言保留待第 2 路修复，未删断言换绿灯。
+- [x] tag `v0.1.0` 已打并推送，**未移动**，仍指向 `8fc80b5`。
+- [ ] 集成结果合入 `main`（不 force-push，由 lead 决定）。
+- [ ] 是否将已推送的 tag `v0.1.0` 前移到最新提交：需 force 更新已推送 tag，待 lead 批准。
 
 ## H. 需要协调者处理
 
@@ -97,18 +101,27 @@
 - [x] `project.godot`、`scenes/main.tscn`、`src/core/` 保持第 1 路为主，未被其他路覆盖。
 - [x] `tests/ui` 的 2 项 headless 1080p 布局失败已修复：断言改为比较当前实际视口，
       headless 下 235 项检查全绿（见 F）。
-- [ ] 单机主机判定缺陷（第 3/4 路接口）：MISSION 下 `net_service._mode == Mode.NONE`，
-      第 3 路 `_determine_host()` 调用 `net.is_host()` 返回 false，导致 `MissionState` 为 null、不刷怪。
-      第 1 路不越界修改，待第 3/4 路确认解法（启动置 `Mode.SOLO` / `is_host()` 将 NONE 视为单机主机，
-      或第 3 路把 `net.is_solo()`/`is_host()` 视为主机并在进 MISSION 前显式 `start_solo()`）。
-- [ ] E2E 期间的 `SCRIPT ERROR`（`MechManager.spawn_all`，第 2 路）需第 2 路修复后，
-      第 1 路复跑 E2E 确认日志无 `SCRIPT ERROR`（见 I）。
+- [x] 真实流程集成测试已补齐：`tests/integration/run_net_solo_flow.tscn`（第 1 路）已覆盖
+      真实 NetService 单人流程，真实流程下 `EnemyManager.is_host()==true`、`MissionState` 非空、
+      第一波敌人实际生成（见 I）。
+- [ ] 单机主机判定缺陷（第 3 路接口）：无会话直接 `Game.set_phase(MISSION)` 时
+      `net_service._mode == Mode.NONE`，第 3 路 `_determine_host()` 判为 client（不刷怪、
+      `MissionState=null`）。**仅影响绕过 NetService 的 `run_e2e_flow`，真实流程正常**；
+      第 1 路不越界修改，待第 3/4 路确认是否加“无会话按 standalone host”回退。
+- [ ] 第 2 路机甲出生点：世界 `get_player_spawn_points()` 返回 `Transform3D`，
+      `MechManager._fetch_spawn_points` 只收 `Vector3` → 回退默认出生点（实测约 57m 偏差）。
+      `run_net_solo_flow` 保留断言等待修复。
+- [ ] 第 2 路 `move_up`/`move_down` InputMap 报错（W/S 失效），见 I。
 
-## I. 端到端单机流程复核（第 1 路收尾新增）
+## I. 端到端单机流程复核（第 1 路）
 
-新增用例 `tests/integration/run_e2e_flow.tscn`（headless），依次走
-MENU → LOBBY → MISSION → RESULT → LOBBY → MISSION → RESULT，两轮循环验证
-装卸与累积。
+两套集成测试职责明确：
+
+- `run_e2e_flow.tscn`：**绕过 NetService**，直接 `Game.set_phase(...)` 驱动阶段，聚焦 Main
+  按阶段装卸与无孤儿/重复节点。依次走 MENU → LOBBY → MISSION → RESULT → LOBBY → MISSION → RESULT。
+- `run_net_solo_flow.tscn`：**走真实 NetService 会话**，见下方清单。
+
+### I.1 run_e2e_flow（绕过 NetService）
 
 - [x] MENU：恰好 1 个 `MainMenu`、1 个 `UILayer`；无 `VoxelWorld/MechManager/EnemyManager/HUD/LobbyRoot/ResultScreen` 残留。
 - [x] LOBBY：恰好 1 个 `LobbyRoot`(HBoxContainer) + 1 个 `LobbyPanel`；无任务节点/`MainMenu/ResultScreen` 残留。
@@ -116,11 +129,31 @@ MENU → LOBBY → MISSION → RESULT → LOBBY → MISSION → RESULT，两轮�
       世界构建 96x48x96、108 区块；**无任何缺模块占位**（四路模块均已合入）。
 - [x] RESULT：恰好 1 个 `ResultScreen`；`Game.world` 清空，世界/机甲/敌人/HUD 全部释放。
 - [x] 无孤儿节点：离开 MISSION 后任务节点计数归 0；无重复节点：各阶段模块计数恒为 1。
-- [x] 两轮循环节点总数稳定（MENU 52 / LOBBY 52 / MISSION 510 / RESULT 35），无累积。
-- [ ] 已知缺口（非第 1 路职责）：`src/mech/garage/garage_screen.tscn` 属第 2 路未合入资源，
-      LOBBY 仍输出 1 个对应占位。已确认不影响已合入模块，待第 2 路补齐该资源后占位消失。
-- [x] 证据：`tests/integration/run_e2e_flow.tscn` 111 项检查通过 / 0 失败，exit 0。
-- [ ] 已知缺口（第 2 路，需协调）：E2E 运行期间出现 1 处 `SCRIPT ERROR`：
-      `MechManager.spawn_all()`（`src/mech/mech_manager.gd:78`）在 `_ready` 阶段调用
-      `get_tree().create_timer(...)` 时 `get_tree()` 为 null。E2E 断言本身仍全过（111 项，exit 0），
-      但该日志错误属第 2 路内部实现，第 1 路按边界不越界修改，已交协调者转第 2 路修复后复跑确认。
+- [x] 两轮循环节点总数稳定（MENU 52 / LOBBY 96 / MISSION 510 / RESULT 35），无累积。
+- [x] 证据：`tests/integration/run_e2e_flow.tscn` 116 项检查通过 / 0 失败，exit 0。
+- [ ] 已知限制：本测试绕过 NetService，MISSION 阶段 `net_service._mode == Mode.NONE`，
+      第 3 路按 client 处理（不刷怪、`MissionState=null`）。真实流程由 I.2 覆盖，此处不依赖、不断言。
+
+### I.2 run_net_solo_flow（真实 NetService 单人流程）
+
+- [x] `Game.net.start_solo({"name":"SoloFlow"}) == OK`；进入 LOBBY；`LobbyRoot`、`GarageScreen`
+      存在；无“缺少模块”占位。
+- [x] `request_start_mission() == true` → MISSION；`EnemyManager.is_host() == true`、
+      `get_state() != null`、`get_roster_ids()` 含主机 1。
+- [ ] 机甲出生点贴近 `Game.world.get_player_spawn_points(1)[0].origin`（容差约 2m）。
+      **依赖第 2 路修复**，当前失败（机甲 `(-2.5,0,0)` vs 世界 `(33.5,18,40.5)`，约 57m）；
+      断言保留，不删。
+- [x] 等待（≤15s）`enemy` 组 ≥ 1；`wave_changed`、`enemy_count_changed`、`mission_notice` 均已发出。
+- [x] HUD `ArmorValue` 不再是 `— / —`（实测 `430 / 430`）、`TeamName0` 含本地呼号（`SoloFlow（你）`），
+      验证 `HudFeed` 让晚挂载的 HUD 拿到初始状态。
+- [x] `Game.finish_mission("victory", stats)` → 约 0.3s 内由 NetService 切 RESULT；
+      `ResultScreen` 存在；`EnemyManager`/`MechManager` 被释放、`Game.world` 清空。
+- [x] `return_to_lobby()` → LOBBY（`LobbyRoot` + `GarageScreen` 重新挂载、无占位）；
+      `leave_game()` → MENU；`get_mode() == ""`。
+- [x] 日志无 `SCRIPT ERROR`、无 RPC 错误；唯一噪音是第 2 路 `move_up`/`move_down` InputMap 报错。
+- [x] 证据：35 项检查 / 1 项失败（仅第 2 路出生点），进程在失败时正常退出。
+
+### I.3 已知的日志噪音（第 2 路，待修复）
+
+- [ ] `move_up`/`move_down` 动作不存在 → W/S 失效 + 每物理帧 `InputMap action ... doesn't exist`；
+      `tests/mech`、`run_net_solo_flow` 日志同样出现。属第 2 路内部实现，第 1 路按边界不越界修改。
